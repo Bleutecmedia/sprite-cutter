@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Download,
   RefreshCw,
-  Grid,
   Layers,
   Settings2,
   Image as ImageIcon,
@@ -15,6 +14,10 @@ import {
   Film,
 } from 'lucide-react';
 import {
+  CellMasks,
+  CellOffset,
+  CellOffsets,
+  EraserStroke,
   Language,
   SlicedImage,
   SliceConfig,
@@ -24,6 +27,7 @@ import {
 import {
   sliceImage,
   downloadAsZip,
+  downloadSpriteSheet,
   releaseSlices,
   getSliceGeometry,
 } from './utils/imageProcessing';
@@ -39,6 +43,7 @@ import GifPreview from './components/GifPreview';
 import TrimControl from './components/TrimControl';
 import BottomSheet from './components/BottomSheet';
 import LanguagePicker from './components/LanguagePicker';
+import SlicePreview from './components/SlicePreview';
 
 const MAX_GRID = 50;
 
@@ -68,6 +73,9 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
     height: number;
   } | null>(null);
   const [config, setConfig] = useState<SliceConfig>(DEFAULT_CONFIG);
+  const [cellOffsets, setCellOffsets] = useState<CellOffsets>({});
+  const [cellMasks, setCellMasks] = useState<CellMasks>({});
+  const [maskHistory, setMaskHistory] = useState<number[]>([]);
   const [slicedImages, setSlicedImages] = useState<SlicedImage[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
@@ -115,8 +123,8 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
     setGifUrl(activeGifUrl.current);
   }, []);
 
-  // Re-slice whenever the image or grid changes, debounced so typing in the
-  // number inputs does not kick off a run per keystroke.
+  // Re-slice whenever the image, grid or per-cell offsets change, debounced so
+  // typing in the number inputs does not kick off a run per keystroke.
   useEffect(() => {
     if (!imageSrc) return;
 
@@ -133,6 +141,8 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
           config.trimX,
           config.trimY,
           controller.signal,
+          cellOffsets,
+          cellMasks,
         );
         if (controller.signal.aborted) return;
         publishSlices(slices);
@@ -149,16 +159,24 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [imageSrc, config, publishSlices, texts.errorSlice]);
+  }, [imageSrc, config, cellOffsets, cellMasks, publishSlices, texts.errorSlice]);
 
-  // Any change to the artwork or the timing makes an already-encoded GIF
-  // stale, so drop it rather than show something that no longer matches the
-  // settings on screen.
+  // Any change to the artwork, per-cell alignment, eraser strokes or timing
+  // makes an already-encoded GIF stale, so drop it rather than show something
+  // that no longer matches the settings on screen.
   useEffect(() => {
     gifAbortRef.current?.abort();
     publishGif(null);
     setGifProgress(0);
-  }, [imageSrc, config, gifConfig, publishGif]);
+  }, [imageSrc, config, cellOffsets, cellMasks, gifConfig, publishGif]);
+
+  // Changing the grid dimensions invalidates cell indices and sizes, so clear
+  // per-cell manual offsets and eraser masks.
+  useEffect(() => {
+    setCellOffsets({});
+    setCellMasks({});
+    setMaskHistory([]);
+  }, [config.rows, config.cols]);
 
   // Release every outstanding blob URL when the app unmounts.
   useEffect(
@@ -184,6 +202,9 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
       const src = e.target?.result as string;
       const img = new Image();
       img.onload = () => {
+        setCellOffsets({});
+        setCellMasks({});
+        setMaskHistory([]);
         setImageSize({ width: img.width, height: img.height });
         setImageSrc(src);
       };
@@ -202,15 +223,63 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
     setImageSrc(null);
     setImageSize(null);
     setConfig(DEFAULT_CONFIG);
+    setCellOffsets({});
+    setCellMasks({});
+    setMaskHistory([]);
     setGifConfig(DEFAULT_GIF_CONFIG);
     setError(null);
   };
 
-  /** Resets both grid and animation settings to their defaults. */
+  /** Resets grid, per-cell edits and animation settings to their defaults. */
   const handleResetSettings = () => {
     setConfig(DEFAULT_CONFIG);
+    setCellOffsets({});
+    setCellMasks({});
+    setMaskHistory([]);
     setGifConfig(DEFAULT_GIF_CONFIG);
   };
+
+  const handleChangeOffset = useCallback((id: number, offset: CellOffset) => {
+    setCellOffsets((current) => {
+      if (offset.x === 0 && offset.y === 0) {
+        if (!(id in current)) return current;
+        const next = { ...current };
+        delete next[id];
+        return next;
+      }
+      return { ...current, [id]: offset };
+    });
+  }, []);
+
+  const handleAddStroke = useCallback((id: number, stroke: EraserStroke) => {
+    setCellMasks((current) => ({
+      ...current,
+      [id]: [...(current[id] ?? []), stroke],
+    }));
+    setMaskHistory((history) => [...history, id]);
+  }, []);
+
+  const handleUndoStroke = useCallback(() => {
+    if (maskHistory.length === 0) return;
+    const lastId = maskHistory[maskHistory.length - 1];
+    setMaskHistory((history) => history.slice(0, -1));
+    setCellMasks((current) => {
+      const list = current[lastId];
+      if (!list || list.length === 0) return current;
+      const next = { ...current };
+      if (list.length === 1) {
+        delete next[lastId];
+      } else {
+        next[lastId] = list.slice(0, -1);
+      }
+      return next;
+    });
+  }, [maskHistory]);
+
+  const handleClearMasks = useCallback(() => {
+    setCellMasks({});
+    setMaskHistory([]);
+  }, []);
 
   const handleDownload = async () => {
     if (slicedImages.length === 0) return;
@@ -220,6 +289,28 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
       await downloadAsZip(slicedImages, `${base}_slices.zip`);
     } catch {
       setError(texts.errorZip);
+    }
+  };
+
+  const handleDownloadSpriteSheet = async () => {
+    if (!imageSrc || slicedImages.length === 0) return;
+    setError(null);
+    const base = imageFile?.name.replace(/\.[^.]+$/, '') ?? 'sprites';
+    const ext = config.format === 'png' ? 'png' : 'jpg';
+    try {
+      await downloadSpriteSheet(
+        imageSrc,
+        config.rows,
+        config.cols,
+        config.format,
+        config.trimX,
+        config.trimY,
+        cellOffsets,
+        cellMasks,
+        `${base}_spritesheet.${ext}`,
+      );
+    } catch {
+      setError(texts.errorSlice);
     }
   };
 
@@ -241,6 +332,8 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
         cols: config.cols,
         trimX: config.trimX,
         trimY: config.trimY,
+        offsets: cellOffsets,
+        masks: cellMasks,
         fps: gifConfig.fps,
         loop: gifConfig.loop,
         signal: controller.signal,
@@ -316,6 +409,8 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
 
   // A single cell is a still image; there is nothing to animate.
   const canAnimate = slicedImages.length > 1;
+  const hasPreviewEdits =
+    Object.keys(cellOffsets).length > 0 || Object.keys(cellMasks).length > 0;
   const gifKb = gifBlob ? Math.round(gifBlob.size / 1024) : 0;
 
   // Trim is taken off both sides, so half the cell minus a pixel is as far as
@@ -497,15 +592,27 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
         </div>
       </div>
 
-      <Button
-        onClick={handleDownload}
-        fullWidth
-        disabled={slicedImages.length === 0 || isProcessing}
-        icon={<Download size={20} />}
-        className="h-12 text-base"
-      >
-        {texts.downloadAll}
-      </Button>
+      <div className="space-y-2.5">
+        <Button
+          onClick={handleDownloadSpriteSheet}
+          variant="secondary"
+          fullWidth
+          disabled={!hasPreviewEdits || slicedImages.length === 0 || isProcessing}
+          icon={<Download size={18} />}
+        >
+          {texts.downloadSpriteSheet}
+        </Button>
+
+        <Button
+          onClick={handleDownload}
+          fullWidth
+          disabled={slicedImages.length === 0 || isProcessing}
+          icon={<Download size={20} />}
+          className="h-12 text-base"
+        >
+          {texts.downloadAll}
+        </Button>
+      </div>
     </>
   );
 
@@ -684,81 +791,27 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
               )}
 
               <div className="lg:col-span-8 lg:order-1 flex flex-col gap-6">
-                <section className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
-                  <div className="p-4 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
-                    <h2 className="font-semibold text-gray-900 flex items-center gap-2">
-                      <Grid size={18} className="text-indigo-600" />
-                      {texts.slicePreview}
-                    </h2>
-                    {imageSize && geometry && (
-                      <dl className="text-xs text-gray-600 flex flex-wrap gap-x-4 gap-y-1">
-                        <div className="flex items-center gap-1.5">
-                          <dt>{texts.originalSize}:</dt>
-                          <dd className="font-mono text-gray-900">
-                            {imageSize.width}×{imageSize.height}
-                          </dd>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <dt>{texts.sliceSize}:</dt>
-                          <dd className="font-mono text-indigo-700">
-                            {geometry.outputWidth}×{geometry.outputHeight}
-                          </dd>
-                        </div>
-                      </dl>
-                    )}
-                  </div>
-
-                  <div className="relative bg-checkerboard p-6 sm:p-8 flex items-center justify-center min-h-[320px] overflow-auto">
-                    <div className="relative shadow-xl ring-1 ring-black/5">
-                      <img
-                        src={imageSrc}
-                        alt={imageFile?.name ?? ''}
-                        className="max-w-full max-h-[55vh] object-contain block"
-                      />
-                      <div
-                        className="absolute inset-0 pointer-events-none border border-indigo-500/60"
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns: `repeat(${Math.min(Math.max(config.cols, 1), MAX_GRID)}, 1fr)`,
-                          gridTemplateRows: `repeat(${Math.min(Math.max(config.rows, 1), MAX_GRID)}, 1fr)`,
-                        }}
-                        aria-hidden="true"
-                      >
-                        {Array.from({
-                          length:
-                            Math.min(Math.max(config.rows, 1), MAX_GRID) *
-                            Math.min(Math.max(config.cols, 1), MAX_GRID),
-                        }).map((_, i) => (
-                          <div
-                            key={i}
-                            className="border-r border-b border-indigo-400/70 relative overflow-hidden"
-                          >
-                            {(config.trimX > 0 || config.trimY > 0) &&
-                              geometry &&
-                              geometry.cellWidth > 0 &&
-                              geometry.cellHeight > 0 && (
-                                <div
-                                  className="absolute border border-red-500/70 border-dashed bg-red-500/10"
-                                  style={{
-                                    top: `${(config.trimY / geometry.cellHeight) * 100}%`,
-                                    bottom: `${(config.trimY / geometry.cellHeight) * 100}%`,
-                                    left: `${(config.trimX / geometry.cellWidth) * 100}%`,
-                                    right: `${(config.trimX / geometry.cellWidth) * 100}%`,
-                                  }}
-                                />
-                              )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  {imageFile && (
-                    <p className="px-4 py-3 border-t border-gray-100 text-xs text-gray-600 truncate">
-                      {imageFile.name}
-                    </p>
-                  )}
-                </section>
+                <SlicePreview
+                  imageSrc={imageSrc}
+                  imageName={imageFile?.name}
+                  imageSize={imageSize}
+                  geometry={geometry}
+                  rows={config.rows}
+                  cols={config.cols}
+                  maxGrid={MAX_GRID}
+                  trimX={config.trimX}
+                  trimY={config.trimY}
+                  format={config.format}
+                  offsets={cellOffsets}
+                  masks={cellMasks}
+                  canUndoMask={maskHistory.length > 0}
+                  onChangeOffset={handleChangeOffset}
+                  onResetOffsets={() => setCellOffsets({})}
+                  onAddStroke={handleAddStroke}
+                  onUndoStroke={handleUndoStroke}
+                  onClearMasks={handleClearMasks}
+                  texts={texts}
+                />
 
                 {canAnimate && (
                   <section className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6">

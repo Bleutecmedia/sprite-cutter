@@ -10,6 +10,27 @@ export interface SliceConfig {
   trimY: number;
 }
 
+/** Per-cell pixel offset applied when positioning the sheet inside each frame. */
+export interface CellOffset {
+  x: number;
+  y: number;
+}
+
+export type CellOffsets = Record<number, CellOffset>;
+
+export interface EraserPoint {
+  x: number;
+  y: number;
+}
+
+export interface EraserStroke {
+  /** Brush diameter in source-image pixels. */
+  size: number;
+  points: EraserPoint[];
+}
+
+export type CellMasks = Record<number, EraserStroke[]>;
+
 export interface SlicedImage {
   id: number;
   url: string;
@@ -65,6 +86,19 @@ export interface Translations {
   trimX: string;
   trimY: string;
   slicePreview: string;
+  centerGuides: string;
+  resetPositions: string;
+  dragToCenter: string;
+  zoomIn: string;
+  zoomOut: string;
+  zoomReset: string;
+  toolMove: string;
+  toolErase: string;
+  brushSize: string;
+  undoErase: string;
+  clearErases: string;
+  eraseHint: string;
+  downloadSpriteSheet: string;
   downloadAll: string;
   /** Shorter forms for the mobile action bar, where two buttons share a row. */
   settingsShort: string;

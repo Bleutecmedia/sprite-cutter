@@ -86,6 +86,29 @@ npm run preview      # serve dist/ locally
 npm run build:client # client bundle only, no prerender
 ```
 
+## Local deployment
+
+To run the production build locally (prerendered static files in `dist/`):
+
+```bash
+npm ci
+SITE_URL=http://localhost:4173 npm run build
+npm run preview -- --host 0.0.0.0 --port 4173
+```
+
+Open http://localhost:4173 (or `/es/`, `/zh/`, `/zh-Hant/`, `/ja/`, `/ko/`).
+If you prefer to store `SITE_URL` in `.env`, copy `.env.example` to `.env`,
+set `SITE_URL=http://localhost:4173`, and run `npm run build` followed by
+`npm run preview -- --host 0.0.0.0 --port 4173`.
+
+For active development with hot reload instead of a static build:
+
+```bash
+npm run dev
+```
+
+This serves the app at http://localhost:3000.
+
 ## Deploying
 
 `wrangler.toml` publishes `./dist` as Cloudflare static assets:
@@ -120,6 +143,7 @@ derive from that list, so no other file needs touching.
 │   ├── LandingSections.tsx  # Features, how-to, use cases, privacy, FAQ
 │   ├── LanguagePicker.tsx   # Crawlable locale link menu
 │   ├── PresetInput.tsx      # Numeric input with quick-select presets
+│   ├── SlicePreview.tsx     # Interactive grid with drag-to-center and guides
 │   └── TrimControl.tsx      # Edge-trim slider + numeric input
 ├── hooks/
 │   ├── useDialogBehaviour.ts # Esc, focus trap, scroll lock, focus restore

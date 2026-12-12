@@ -1,6 +1,11 @@
 import { GIFEncoder, quantize, applyPalette } from 'gifenc';
 import FileSaver from 'file-saver';
-import { getSliceGeometry, loadImage } from './imageProcessing';
+import { CellMasks, CellOffsets } from '../types';
+import {
+  applyEraserStrokes,
+  getSliceGeometry,
+  loadImage,
+} from './imageProcessing';
 
 /**
  * Highest frame rate we offer. GIF stores frame delays in centiseconds, and
@@ -15,6 +20,8 @@ export interface GifEncodeOptions {
   cols: number;
   trimX: number;
   trimY: number;
+  offsets?: CellOffsets;
+  masks?: CellMasks;
   fps: number;
   loop: boolean;
   signal?: AbortSignal;
@@ -42,6 +49,8 @@ export const encodeGif = async ({
   cols,
   trimX,
   trimY,
+  offsets,
+  masks,
   fps,
   loop,
   signal,
@@ -81,20 +90,22 @@ export const encodeGif = async ({
     for (let x = 0; x < cols; x++) {
       if (signal?.aborted) throw abortError();
 
+      const cellId = y * cols + x;
+      const offset = offsets?.[cellId];
+      const dx = Math.round(offset?.x ?? 0);
+      const dy = Math.round(offset?.y ?? 0);
+
       // No white fill here, unlike the JPG slice path — alpha has to survive
-      // as far as quantize() for the transparent index to exist.
+      // as far as quantize() for the transparent index to exist. Draw the full
+      // sheet shifted so pixels just outside the nominal cell boundary can be
+      // pulled back into the frame.
       ctx.clearRect(0, 0, outputWidth, outputHeight);
       ctx.drawImage(
         img,
-        x * cellWidth + trimX,
-        y * cellHeight + trimY,
-        outputWidth,
-        outputHeight,
-        0,
-        0,
-        outputWidth,
-        outputHeight,
+        -(x * cellWidth + trimX) + dx,
+        -(y * cellHeight + trimY) + dy,
       );
+      applyEraserStrokes(ctx, masks?.[cellId]);
 
       const { data } = ctx.getImageData(0, 0, outputWidth, outputHeight);
       const palette = quantize(data, 256, {
