@@ -166,5 +166,6 @@ export interface Translations {
   faq: FaqItem[];
 
   footerNote: string;
+  basedOn: string;
   switchLanguage: string;
 }

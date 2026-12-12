@@ -176,3 +176,14 @@ derive from that list, so no other file needs touching.
 - Cells are computed with `Math.floor`, so sheets whose dimensions do not divide
   evenly lose the remainder at the right and bottom edges.
 - Animated GIFs are read as a single frame.
+
+## Licencia
+
+SpriteCutter — proyecto original © 2025–2026 [oslook](https://github.com/oslook/sprite-cutter).
+Modificaciones y mejoras de este fork — © 2026 [Bleutecmedia](https://bleutecmedia.com/).
+Se distribuye bajo la [Licencia MIT](LICENSE).
+
+---
+
+Créditos: [Bleutecmedia](https://bleutecmedia.com/) — Software, Tecnología
+y Redes Sociales. Basado en [oslook/sprite-cutter](https://github.com/oslook/sprite-cutter).

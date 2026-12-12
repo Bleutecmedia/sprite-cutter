@@ -182,6 +182,7 @@ const ko: Translations = {
   ],
 
   footerNote: '모든 과정이 브라우저에서 실행됩니다. 업로드도 계정도 필요 없습니다.',
+  basedOn: '기반:',
   switchLanguage: '언어',
 };
 

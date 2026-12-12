@@ -182,6 +182,7 @@ const ja: Translations = {
   ],
 
   footerNote: 'すべてブラウザ内で動作します。アップロードも、アカウントも不要です。',
+  basedOn: 'ベース:',
   switchLanguage: '言語',
 };
 

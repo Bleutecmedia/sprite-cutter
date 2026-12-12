@@ -182,6 +182,7 @@ const zh: Translations = {
   ],
 
   footerNote: '全程在浏览器本地运行，无需上传，无需账号。',
+  basedOn: '基于',
   switchLanguage: '语言',
 };
 

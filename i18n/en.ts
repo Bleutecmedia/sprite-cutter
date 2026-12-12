@@ -182,6 +182,7 @@ const en: Translations = {
   ],
 
   footerNote: 'Runs entirely in your browser. No uploads, no accounts.',
+  basedOn: 'Based on',
   switchLanguage: 'Language',
 };
 

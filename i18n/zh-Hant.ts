@@ -182,6 +182,7 @@ const zhHant: Translations = {
   ],
 
   footerNote: '完全在你的瀏覽器裡執行。不必上傳，也不用帳號。',
+  basedOn: '基於',
   switchLanguage: '語言',
 };
 

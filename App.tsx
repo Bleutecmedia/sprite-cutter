@@ -937,7 +937,7 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
             <p>{texts.footerNote}</p>
             <a
-              href="https://github.com/oslook/sprite-cutter"
+              href="https://github.com/Bleutecmedia/sprite-cutter"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 hover:text-gray-900 transition-colors"
@@ -946,6 +946,30 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
               GitHub
             </a>
           </div>
+
+          <p className="text-xs text-gray-500 text-center sm:text-left">
+            {texts.title} © 2026{' '}
+            <a
+              href="https://bleutecmedia.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-indigo-700 underline underline-offset-2 transition-colors"
+            >
+              Bleutecmedia
+            </a>
+            {' · '}
+            {texts.basedOn}{' '}
+            <a
+              href="https://github.com/oslook/sprite-cutter"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-indigo-700 underline underline-offset-2 transition-colors"
+            >
+              oslook/sprite-cutter
+            </a>
+            {' · '}
+            MIT
+          </p>
 
           {/* Every locale linked in the footer, so crawlers reach them all
               without having to open the header menu. */}

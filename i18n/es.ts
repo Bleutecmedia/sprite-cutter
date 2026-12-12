@@ -182,6 +182,7 @@ const es: Translations = {
   ],
 
   footerNote: 'Funciona por completo en tu navegador. Sin subidas y sin cuentas.',
+  basedOn: 'Basado en',
   switchLanguage: 'Idioma',
 };
 
