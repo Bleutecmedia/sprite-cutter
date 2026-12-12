@@ -8,7 +8,6 @@ const zh: Translations = {
     '在浏览器里把精灵图、表情包、九宫格图片切成独立文件。自定义行列、边缘裁切、导出 PNG 或 JPG、合成动图 GIF、一键打包 ZIP。无需上传，无需注册。',
 
   title: '图片切分工具',
-  subtitle: '快速将拼图或多动作表情包切分为独立图片。',
   uploadTitle: '拖入图片，或点击选择文件',
   uploadDesc: '支持 PNG、JPG、JPEG、WEBP、GIF',
   uploadHint: '全程在本地处理，图片不会离开你的设备。',
@@ -29,9 +28,10 @@ const zh: Translations = {
   dropToReplace: '松开即可替换当前图片',
   processing: '处理中...',
   noImage: '请先上传图片',
+  errorSlice: '无法处理这张图片。',
+  errorGif: '无法生成 GIF。',
+  errorZip: '无法创建 ZIP 压缩包。',
   generated: '生成的图片',
-  width: '宽度',
-  height: '高度',
   originalSize: '原图',
   sliceSize: '每张切片',
   avgSize: '平均',
@@ -169,7 +169,7 @@ const zh: Translations = {
   ],
 
   footerNote: '全程在浏览器本地运行，无需上传，无需账号。',
-  switchLanguage: 'Switch to English',
+  switchLanguage: '语言',
 };
 
 export default zh;

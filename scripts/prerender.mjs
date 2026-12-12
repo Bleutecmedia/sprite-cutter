@@ -129,10 +129,13 @@ function buildFaqSchema(texts, url) {
 function writeSitemap() {
   const today = new Date().toISOString().slice(0, 10);
   const urls = LANGUAGES.map((lang) => {
-    const links = LANGUAGES.map(
-      (alt) =>
-        `      <xhtml:link rel="alternate" hreflang="${TEXTS[alt].htmlLang}" href="${SITE_URL}${localePath(alt)}" />`,
-    ).join('\n');
+    const links = [
+      ...LANGUAGES.map(
+        (alt) =>
+          `      <xhtml:link rel="alternate" hreflang="${TEXTS[alt].htmlLang}" href="${SITE_URL}${localePath(alt)}" />`,
+      ),
+      `      <xhtml:link rel="alternate" hreflang="x-default" href="${SITE_URL}${localePath(DEFAULT_LANGUAGE)}" />`,
+    ].join('\n');
     return `  <url>\n    <loc>${SITE_URL}${localePath(lang)}</loc>\n    <lastmod>${today}</lastmod>\n${links}\n  </url>`;
   }).join('\n');
 

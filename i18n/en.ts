@@ -8,7 +8,6 @@ const en: Translations = {
     'Split sprite sheets, sticker packs and grid images into separate files right in your browser. Custom rows and columns, edge trimming, PNG or JPG, animated GIF export, one-click ZIP. No upload, no signup.',
 
   title: 'SpriteCutter',
-  subtitle: 'Split your sprite sheets into individual images instantly.',
   uploadTitle: 'Drop an image here, or click to browse',
   uploadDesc: 'PNG, JPG, JPEG, WEBP, GIF',
   uploadHint: 'Everything runs locally — your image never leaves this device.',
@@ -29,9 +28,10 @@ const en: Translations = {
   dropToReplace: 'Drop to replace the current image',
   processing: 'Processing...',
   noImage: 'Please upload an image to start',
+  errorSlice: 'Could not process this image.',
+  errorGif: 'Could not encode the GIF.',
+  errorZip: 'Could not create the ZIP archive.',
   generated: 'Generated Images',
-  width: 'Width',
-  height: 'Height',
   originalSize: 'Original',
   sliceSize: 'Each slice',
   avgSize: 'avg',
@@ -169,7 +169,7 @@ const en: Translations = {
   ],
 
   footerNote: 'Runs entirely in your browser. No uploads, no accounts.',
-  switchLanguage: '切换到中文',
+  switchLanguage: 'Language',
 };
 
 export default en;

@@ -4,21 +4,28 @@ Split sprite sheets, sticker packs, and grid images into individual files.
 Everything runs in the browser via the Canvas API — no upload, no server, no
 account.
 
-Available in English (`/`) and Simplified Chinese (`/zh/`).
+Available in 6 locales: English (`/`), Simplified Chinese (`/zh/`), Traditional
+Chinese (`/zh-Hant/`), Japanese (`/ja/`), Korean (`/ko/`), and Spanish (`/es/`).
 
 ## Features
 
 - **Visual slicing** — grid overlay on the source image, updated live as you
-  change rows and columns.
-- **Edge trimming** — crop a fixed number of pixels from every cell to drop
-  dividing lines or padding. A red dashed guide shows what will be kept.
+  change rows and columns (up to 50×50).
+- **Edge trimming** — crop a fixed number of pixels from every cell with sliders
+  or exact numeric inputs to drop dividing lines or padding. A red dashed guide
+  shows what will be kept.
+- **Animation preview & GIF export** — play back the sliced frames at any frame
+  rate (up to 50 fps) and export the sequence as a looping or one-shot animated
+  GIF with 1-bit transparency.
 - **Batch export** — download every slice as one ZIP, or grab an individual
   slice on hover.
 - **Format control** — PNG (lossless, keeps transparency) or JPG (quality 0.9,
   transparent areas filled white).
+- **Responsive editor** — sticky settings sidebar on desktop, slide-up bottom
+  sheet and sticky action bar on small screens.
 - **Local processing** — images never leave the device.
-- **Two locales with their own URLs** — each is prerendered to static HTML with
-  its own `lang`, title, description, canonical and hreflang tags.
+- **Six locales with their own URLs** — each is prerendered to static HTML with
+  its own `lang`, title, description, canonical, FAQ JSON-LD and hreflang tags.
 
 ## Tech stack
 
@@ -28,6 +35,8 @@ Available in English (`/`) and Simplified Chinese (`/zh/`).
 - [Lucide React](https://lucide.dev/) for icons
 - [`jszip`](https://stuk.github.io/jszip/) and
   [`file-saver`](https://github.com/eligrey/FileSaver.js/) for the ZIP export
+- [`gifenc`](https://github.com/mattdesl/gifenc) for client-side animated GIF
+  encoding
 
 ## Getting started
 
@@ -38,8 +47,8 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000. The dev server serves English at `/` and Chinese at
-`/zh/`.
+Open http://localhost:3000. The dev server serves English at `/` and each other
+locale at `/<lang>/` (e.g. `/zh/`, `/es/`).
 
 ## Building
 
@@ -66,7 +75,8 @@ SITE_URL=https://example.com npm run build
    locale data into `dist-ssr/` (a build artifact, removed afterwards).
 3. `node scripts/prerender.mjs` — renders the landing view for each locale,
    swaps in the per-locale head, and writes `dist/index.html`,
-   `dist/zh/index.html`, `sitemap.xml` and `robots.txt`.
+   `dist/<lang>/index.html` for every non-default locale, `sitemap.xml` and
+   `robots.txt`.
 
 Other scripts:
 
@@ -102,18 +112,27 @@ derive from that list, so no other file needs touching.
 
 ```
 ├── components/
+│   ├── BottomSheet.tsx      # Slide-up settings panel for small screens
 │   ├── Button.tsx           # Shared button
+│   ├── GifPreview.tsx       # Frame-by-frame animation player
 │   ├── HelpModal.tsx        # Steps dialog (Esc to close, focus-trapped)
 │   ├── ImageUploader.tsx    # Drag-and-drop / keyboard-accessible file input
 │   ├── LandingSections.tsx  # Features, how-to, use cases, privacy, FAQ
-│   └── PresetInput.tsx      # Numeric input with quick-select presets
+│   ├── LanguagePicker.tsx   # Crawlable locale link menu
+│   ├── PresetInput.tsx      # Numeric input with quick-select presets
+│   └── TrimControl.tsx      # Edge-trim slider + numeric input
+├── hooks/
+│   ├── useDialogBehaviour.ts # Esc, focus trap, scroll lock, focus restore
+│   └── useMediaQuery.ts     # Viewport breakpoint hook
 ├── i18n/
-│   ├── en.ts                # English copy
-│   ├── zh.ts                # Simplified Chinese copy
+│   ├── en.ts, zh.ts, zh-Hant.ts, ja.ts, ko.ts, es.ts
 │   └── index.ts             # Locale list, path helpers
 ├── scripts/
 │   └── prerender.mjs        # Per-locale HTML, sitemap.xml, robots.txt
+├── types/
+│   └── gifenc.d.ts          # Type declarations for gifenc
 ├── utils/
+│   ├── gifExport.ts         # Animated GIF encoding and download
 │   └── imageProcessing.ts   # Canvas slicing, blob lifecycle, ZIP export
 ├── App.tsx                  # Application shell and editor
 ├── entry-server.tsx         # SSR entry used by the prerender step

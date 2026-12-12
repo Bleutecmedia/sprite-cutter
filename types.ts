@@ -54,7 +54,6 @@ export interface Translations {
   metaDescription: string;
 
   title: string;
-  subtitle: string;
   uploadTitle: string;
   uploadDesc: string;
   uploadHint: string;
@@ -76,9 +75,10 @@ export interface Translations {
   dropToReplace: string;
   processing: string;
   noImage: string;
+  errorSlice: string;
+  errorGif: string;
+  errorZip: string;
   generated: string;
-  width: string;
-  height: string;
   originalSize: string;
   sliceSize: string;
   avgSize: string;

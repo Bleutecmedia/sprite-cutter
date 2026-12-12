@@ -40,6 +40,8 @@ import TrimControl from './components/TrimControl';
 import BottomSheet from './components/BottomSheet';
 import LanguagePicker from './components/LanguagePicker';
 
+const MAX_GRID = 50;
+
 const DEFAULT_CONFIG: SliceConfig = {
   rows: 2,
   cols: 2,
@@ -134,11 +136,9 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
         );
         if (controller.signal.aborted) return;
         publishSlices(slices);
-      } catch (e) {
+      } catch {
         if (!controller.signal.aborted) {
-          setError(
-            e instanceof Error ? e.message : 'Could not process this image.',
-          );
+          setError(texts.errorSlice);
         }
       } finally {
         if (!controller.signal.aborted) setIsProcessing(false);
@@ -149,7 +149,7 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [imageSrc, config, publishSlices]);
+  }, [imageSrc, config, publishSlices, texts.errorSlice]);
 
   // Any change to the artwork or the timing makes an already-encoded GIF
   // stale, so drop it rather than show something that no longer matches the
@@ -206,10 +206,21 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
     setError(null);
   };
 
+  /** Resets both grid and animation settings to their defaults. */
+  const handleResetSettings = () => {
+    setConfig(DEFAULT_CONFIG);
+    setGifConfig(DEFAULT_GIF_CONFIG);
+  };
+
   const handleDownload = async () => {
     if (slicedImages.length === 0) return;
+    setError(null);
     const base = imageFile?.name.replace(/\.[^.]+$/, '') ?? 'sprites';
-    await downloadAsZip(slicedImages, `${base}_slices.zip`);
+    try {
+      await downloadAsZip(slicedImages, `${base}_slices.zip`);
+    } catch {
+      setError(texts.errorZip);
+    }
   };
 
   const handleGenerateGif = async () => {
@@ -242,7 +253,7 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
       // An abort means the settings changed underneath us; the invalidation
       // effect has already cleared the result.
       if (e instanceof DOMException && e.name === 'AbortError') return;
-      setError(e instanceof Error ? e.message : 'Could not encode the GIF.');
+      setError(texts.errorGif);
     } finally {
       if (gifAbortRef.current === controller) {
         gifAbortRef.current = null;
@@ -339,12 +350,16 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
           value={config.cols}
           onChange={(val) => setConfig({ ...config, cols: val })}
           presets={[2, 3, 4, 6]}
+          min={1}
+          max={MAX_GRID}
         />
         <PresetInput
           label={texts.rows}
           value={config.rows}
           onChange={(val) => setConfig({ ...config, rows: val })}
           presets={[2, 3, 4, 5]}
+          min={1}
+          max={MAX_GRID}
         />
       </div>
 
@@ -516,7 +531,7 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
         <div className="flex justify-end mb-4">
           <button
             type="button"
-            onClick={() => setConfig(DEFAULT_CONFIG)}
+            onClick={handleResetSettings}
             className="text-xs font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-100 px-2.5 py-1.5 rounded-md transition-colors"
           >
             {texts.reset}
@@ -644,26 +659,29 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               {/* Desktop keeps the settings in a sticky sidebar. Below lg the
                   same controls live in the bottom sheet instead: they run
-                  taller than a phone viewport and would bury the preview. */}
-              <div className="hidden lg:block lg:col-span-4 lg:order-2">
-                <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 lg:sticky lg:top-24">
-                  <div className="flex items-center justify-between mb-6 pb-4 border-b border-gray-100">
-                    <h2 className="font-semibold text-gray-900 flex items-center gap-2">
-                      <Settings2 size={20} className="text-gray-700" />
-                      {texts.settings}
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={() => setConfig(DEFAULT_CONFIG)}
-                      className="text-xs font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-100 px-2.5 py-1.5 rounded-md transition-colors"
-                    >
-                      {texts.reset}
-                    </button>
-                  </div>
+                  taller than a phone viewport and would bury the preview.
+                  Mounting only one of the two avoids duplicate DOM IDs. */}
+              {isDesktop && (
+                <div className="lg:col-span-4 lg:order-2">
+                  <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 lg:sticky lg:top-24">
+                    <div className="flex items-center justify-between mb-6 pb-4 border-b border-gray-100">
+                      <h2 className="font-semibold text-gray-900 flex items-center gap-2">
+                        <Settings2 size={20} className="text-gray-700" />
+                        {texts.settings}
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={handleResetSettings}
+                        className="text-xs font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-100 px-2.5 py-1.5 rounded-md transition-colors"
+                      >
+                        {texts.reset}
+                      </button>
+                    </div>
 
-                  <div className="space-y-7">{settingsBody}</div>
+                    <div className="space-y-7">{settingsBody}</div>
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="lg:col-span-8 lg:order-1 flex flex-col gap-6">
                 <section className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
@@ -701,13 +719,15 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
                         className="absolute inset-0 pointer-events-none border border-indigo-500/60"
                         style={{
                           display: 'grid',
-                          gridTemplateColumns: `repeat(${config.cols}, 1fr)`,
-                          gridTemplateRows: `repeat(${config.rows}, 1fr)`,
+                          gridTemplateColumns: `repeat(${Math.min(Math.max(config.cols, 1), MAX_GRID)}, 1fr)`,
+                          gridTemplateRows: `repeat(${Math.min(Math.max(config.rows, 1), MAX_GRID)}, 1fr)`,
                         }}
                         aria-hidden="true"
                       >
                         {Array.from({
-                          length: config.rows * config.cols,
+                          length:
+                            Math.min(Math.max(config.rows, 1), MAX_GRID) *
+                            Math.min(Math.max(config.cols, 1), MAX_GRID),
                         }).map((_, i) => (
                           <div
                             key={i}

@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useId, useRef } from 'react';
 
 interface PresetInputProps {
   label: string;
@@ -18,6 +18,7 @@ const PresetInput: React.FC<PresetInputProps> = ({
   max = 50,
   presets = [2, 3, 4, 6, 8]
 }) => {
+  const inputId = useId();
   // Local state to handle the input text.
   // This allows the user to have an empty input string (while typing)
   // without the parent forcing it back to a number immediately.
@@ -38,6 +39,8 @@ const PresetInput: React.FC<PresetInputProps> = ({
     }
   }, [value]);
 
+  const clamp = (n: number) => Math.min(Math.max(n, min), max);
+
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
     setTextValue(val);
@@ -45,43 +48,44 @@ const PresetInput: React.FC<PresetInputProps> = ({
     // If empty, we don't emit a change yet, letting the user type.
     if (val === '') return;
 
-    const parsed = parseInt(val);
+    const parsed = parseInt(val, 10);
     if (!isNaN(parsed)) {
-      // Allow the value to go to 0 or even out of bounds temporarily while typing
-      // We will clamp on blur.
-      lastEmitted.current = parsed;
-      onChange(parsed);
+      // Clamp what we emit upstream so out-of-range keystrokes (e.g. typing
+      // "500") never trigger massive DOM grids or invalid canvas slices, while
+      // leaving textValue untouched until blur so typing stays smooth.
+      const clamped = clamp(parsed);
+      if (clamped !== lastEmitted.current) {
+        lastEmitted.current = clamped;
+        onChange(clamped);
+      }
     }
   };
 
   const handleBlur = () => {
-    let parsed = parseInt(textValue);
-    
-    // Validate and clamp on blur
-    if (isNaN(parsed) || parsed < min) {
-      parsed = min;
-    } else if (parsed > max) {
-      parsed = max;
-    }
+    const parsed = parseInt(textValue, 10);
+    const clamped = isNaN(parsed) ? min : clamp(parsed);
 
-    setTextValue(parsed.toString());
+    setTextValue(clamped.toString());
     
-    if (parsed !== lastEmitted.current) {
-      lastEmitted.current = parsed;
-      onChange(parsed);
+    if (clamped !== lastEmitted.current) {
+      lastEmitted.current = clamped;
+      onChange(clamped);
     }
   };
 
   return (
     <div>
       <div className="flex items-center justify-between mb-2">
-        <label className="text-sm font-medium text-gray-700">{label}</label>
+        <label htmlFor={inputId} className="text-sm font-medium text-gray-700">
+          {label}
+        </label>
       </div>
       
       <div className="space-y-2">
         {/* Simplified Input */}
         <div className="relative">
             <input
+                id={inputId}
                 type="number"
                 min={min}
                 max={max}
@@ -98,6 +102,7 @@ const PresetInput: React.FC<PresetInputProps> = ({
             {presets.map(num => (
                 <button
                     key={num}
+                    type="button"
                     onClick={() => {
                         // Directly update parent logic
                         lastEmitted.current = num;
