@@ -32,6 +32,7 @@ import {
   downloadSpriteSheet,
   releaseSlices,
   getSliceGeometry,
+  detectSpriteGrid,
 } from './utils/imageProcessing';
 import { encodeGif, downloadGif, MAX_FPS } from './utils/gifExport';
 import { useMediaQuery } from './hooks/useMediaQuery';
@@ -228,6 +229,14 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
       const src = e.target?.result as string;
       const img = new Image();
       img.onload = () => {
+        const detected = detectSpriteGrid(img, MAX_GRID);
+        if (detected) {
+          setConfig((prev) => ({
+            ...prev,
+            rows: detected.rows,
+            cols: detected.cols,
+          }));
+        }
         setCellOffsets({});
         setCellMasks({});
         setMaskHistory([]);

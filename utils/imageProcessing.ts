@@ -441,6 +441,173 @@ export const computeMatchReferenceOffsets = (
   return updates;
 };
 
+const detectAxisCount = (
+  counts: Uint32Array,
+  length: number,
+  maxGrid: number,
+): number => {
+  let activeSum = 0;
+  let activeLines = 0;
+  for (let i = 0; i < length; i++) {
+    if (counts[i] > 0) {
+      activeSum += counts[i];
+      activeLines++;
+    }
+  }
+  if (activeLines === 0) return 1;
+
+  const activeMean = activeSum / activeLines;
+  const minCellMass = activeMean * 0.5;
+  const maxCandidate = Math.min(maxGrid, Math.floor(length / 8));
+  if (maxCandidate < 2) return 1;
+
+  let best = 1;
+
+  for (let n = 2; n <= maxCandidate; n++) {
+    let allOccupied = true;
+    for (let c = 0; c < n; c++) {
+      const start = Math.round((c * length) / n);
+      const end = Math.round(((c + 1) * length) / n);
+      let cellMass = 0;
+      for (let i = start; i < end; i++) {
+        cellMass += counts[i];
+      }
+      if (cellMass < minCellMass) {
+        allOccupied = false;
+        break;
+      }
+    }
+    if (!allOccupied) continue;
+
+    let seamRatioSum = 0;
+    let maxSeamRatio = 0;
+    for (let k = 1; k < n; k++) {
+      const pos = Math.round((k * length) / n);
+      const lo = Math.max(0, pos - 1);
+      const hi = Math.min(length - 1, pos + 1);
+      let minCount = counts[pos];
+      for (let p = lo; p <= hi; p++) {
+        if (counts[p] < minCount) minCount = counts[p];
+      }
+      const ratio = minCount / activeMean;
+      seamRatioSum += ratio;
+      if (ratio > maxSeamRatio) maxSeamRatio = ratio;
+    }
+
+    const avgSeamRatio = seamRatioSum / (n - 1);
+    if (avgSeamRatio <= 0.04 && maxSeamRatio <= 0.12) {
+      best = n;
+    }
+  }
+
+  return best;
+};
+
+/**
+ * Estimates the uniform grid dimensions (`rows`, `cols`) of a sprite sheet by
+ * projecting visible foreground pixels onto the X and Y axes and finding the
+ * finest uniform split whose internal cut lines pass through empty gaps while
+ * keeping every slice occupied.
+ *
+ * Returns `null` when no clear multi-frame grid can be detected (e.g. opaque
+ * textured backgrounds or a single-frame image).
+ */
+export const detectSpriteGrid = (
+  img: HTMLImageElement,
+  maxGrid: number = 50,
+): { rows: number; cols: number } | null => {
+  const imgW = img.naturalWidth || img.width;
+  const imgH = img.naturalHeight || img.height;
+  if (imgW <= 0 || imgH <= 0) return null;
+
+  const maxDim = 1024;
+  const scale = Math.min(1, maxDim / Math.max(imgW, imgH));
+  const w = Math.max(1, Math.round(imgW * scale));
+  const h = Math.max(1, Math.round(imgH * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(img, 0, 0, w, h);
+  const { data } = ctx.getImageData(0, 0, w, h);
+
+  let hasAlpha = false;
+  for (let i = 3; i < data.length; i += 4) {
+    if (data[i] < 250) {
+      hasAlpha = true;
+      break;
+    }
+  }
+
+  let bgR = 0;
+  let bgG = 0;
+  let bgB = 0;
+  if (!hasAlpha) {
+    const corners = [
+      0,
+      (w - 1) * 4,
+      (h - 1) * w * 4,
+      ((h - 1) * w + (w - 1)) * 4,
+    ];
+    let hasUniformBg = false;
+    for (let i = 0; i < corners.length; i++) {
+      const ci = corners[i];
+      let matches = 0;
+      for (let j = 0; j < corners.length; j++) {
+        const cj = corners[j];
+        const dist =
+          Math.abs(data[ci] - data[cj]) +
+          Math.abs(data[ci + 1] - data[cj + 1]) +
+          Math.abs(data[ci + 2] - data[cj + 2]);
+        if (dist <= 30) matches++;
+      }
+      if (matches >= 3) {
+        bgR = data[ci];
+        bgG = data[ci + 1];
+        bgB = data[ci + 2];
+        hasUniformBg = true;
+        break;
+      }
+    }
+    if (!hasUniformBg) return null;
+  }
+
+  const colCounts = new Uint32Array(w);
+  const rowCounts = new Uint32Array(h);
+  let totalForeground = 0;
+
+  for (let y = 0; y < h; y++) {
+    const rowOffset = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      const idx = rowOffset + x * 4;
+      const isContent = hasAlpha
+        ? data[idx + 3] > 16
+        : Math.abs(data[idx] - bgR) +
+            Math.abs(data[idx + 1] - bgG) +
+            Math.abs(data[idx + 2] - bgB) >
+          36;
+      if (isContent) {
+        colCounts[x]++;
+        rowCounts[y]++;
+        totalForeground++;
+      }
+    }
+  }
+
+  if (totalForeground === 0) return null;
+
+  const cols = detectAxisCount(colCounts, w, maxGrid);
+  const rows = detectAxisCount(rowCounts, h, maxGrid);
+
+  if (rows <= 1 && cols <= 1) return null;
+
+  return { rows, cols };
+};
+
 /** Releases the blob URLs held by a batch of slices. */
 export const releaseSlices = (images: SlicedImage[]): void => {
   images.forEach((img) => URL.revokeObjectURL(img.url));
