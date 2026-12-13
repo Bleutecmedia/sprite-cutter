@@ -286,6 +286,21 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
     });
   }, []);
 
+  const handleChangeOffsets = useCallback((updates: CellOffsets) => {
+    setCellOffsets((current) => {
+      const next = { ...current };
+      for (const [key, offset] of Object.entries(updates)) {
+        const id = Number(key);
+        if (offset.x === 0 && offset.y === 0) {
+          delete next[id];
+        } else {
+          next[id] = offset;
+        }
+      }
+      return next;
+    });
+  }, []);
+
   const handleAddStroke = useCallback((id: number, stroke: EraserStroke) => {
     setCellMasks((current) => ({
       ...current,
@@ -980,6 +995,7 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
                   selectedFrames={selectedFrames}
                   canUndoMask={maskHistory.length > 0}
                   onChangeOffset={handleChangeOffset}
+                  onChangeOffsets={handleChangeOffsets}
                   onResetOffsets={() => setCellOffsets({})}
                   onAddStroke={handleAddStroke}
                   onUndoStroke={handleUndoStroke}

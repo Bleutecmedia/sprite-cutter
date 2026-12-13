@@ -87,6 +87,12 @@ export interface Translations {
   trimY: string;
   slicePreview: string;
   centerGuides: string;
+  autoCenter: string;
+  autoCenterHint: string;
+  alignBottom: string;
+  alignBottomHint: string;
+  matchReference: string;
+  matchReferenceHint: string;
   resetPositions: string;
   dragToCenter: string;
   zoomIn: string;

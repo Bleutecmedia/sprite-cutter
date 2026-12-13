@@ -84,15 +84,21 @@ export const applyEraserStrokes = (
   ctx.restore();
 };
 
+interface ContentBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  outputWidth: number;
+  outputHeight: number;
+}
+
 /**
- * Finds the offset (in source pixels) that places the visible sprite content
- * of a cell right at the center of its output frame, used for magnetic
- * snapping to the center guidelines while dragging.
- *
- * Samples the cell at its current offset so sprites whose cut-off edges were
- * pulled into view snap using their full visible bounds.
+ * Measures the bounding box of visible sprite pixels in a single cell at its
+ * current offset (after eraser strokes), supporting both transparent sheets
+ * and opaque sheets with a uniform corner background.
  */
-export const computeCellSnapOffset = (
+const getCellContentBounds = (
   img: HTMLImageElement,
   row: number,
   col: number,
@@ -102,14 +108,15 @@ export const computeCellSnapOffset = (
   trimY: number,
   currentOffset: CellOffset = { x: 0, y: 0 },
   strokes?: EraserStroke[],
-): CellOffset | null => {
+  scratchCanvas?: HTMLCanvasElement,
+): ContentBounds | null => {
   const outputWidth = Math.max(0, cellWidth - trimX * 2);
   const outputHeight = Math.max(0, cellHeight - trimY * 2);
   if (outputWidth <= 0 || outputHeight <= 0) return null;
 
-  const canvas = document.createElement('canvas');
-  canvas.width = outputWidth;
-  canvas.height = outputHeight;
+  const canvas = scratchCanvas ?? document.createElement('canvas');
+  if (canvas.width !== outputWidth) canvas.width = outputWidth;
+  if (canvas.height !== outputHeight) canvas.height = outputHeight;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return null;
 
@@ -193,13 +200,245 @@ export const computeCellSnapOffset = (
 
   if (maxX < minX || maxY < minY) return null;
 
-  const contentCenterX = (minX + maxX + 1) / 2;
-  const contentCenterY = (minY + maxY + 1) / 2;
+  return { minX, maxX, minY, maxY, outputWidth, outputHeight };
+};
+
+/**
+ * Finds the offset (in source pixels) that places the visible sprite content
+ * of a cell right at the center of its output frame, used for magnetic
+ * snapping to the center guidelines while dragging.
+ *
+ * Samples the cell at its current offset so sprites whose cut-off edges were
+ * pulled into view snap using their full visible bounds.
+ */
+export const computeCellSnapOffset = (
+  img: HTMLImageElement,
+  row: number,
+  col: number,
+  cellWidth: number,
+  cellHeight: number,
+  trimX: number,
+  trimY: number,
+  currentOffset: CellOffset = { x: 0, y: 0 },
+  strokes?: EraserStroke[],
+): CellOffset | null => {
+  const bounds = getCellContentBounds(
+    img,
+    row,
+    col,
+    cellWidth,
+    cellHeight,
+    trimX,
+    trimY,
+    currentOffset,
+    strokes,
+  );
+  if (!bounds) return null;
+
+  const contentCenterX = (bounds.minX + bounds.maxX + 1) / 2;
+  const contentCenterY = (bounds.minY + bounds.maxY + 1) / 2;
 
   return {
-    x: Math.round(currentOffset.x + (outputWidth / 2 - contentCenterX)),
-    y: Math.round(currentOffset.y + (outputHeight / 2 - contentCenterY)),
+    x: Math.round(currentOffset.x + (bounds.outputWidth / 2 - contentCenterX)),
+    y: Math.round(currentOffset.y + (bounds.outputHeight / 2 - contentCenterY)),
   };
+};
+
+export type AutoAlignMode = 'center' | 'bottom';
+
+/**
+ * Computes per-cell offsets for a batch of frames using visible sprite bounds:
+ * - 'center': centers each sprite horizontally and vertically inside its frame.
+ * - 'bottom': centers each sprite horizontally and aligns all sprites' bottom
+ *   edges (feet) to a shared baseline centered on the tallest sprite in the batch.
+ */
+export const computeAutoAlignOffsets = (
+  img: HTMLImageElement,
+  rows: number,
+  cols: number,
+  trimX: number,
+  trimY: number,
+  mode: AutoAlignMode,
+  targetIds: number[],
+  currentOffsets: CellOffsets = {},
+  masks: CellMasks = {},
+): CellOffsets => {
+  const imgW = img.naturalWidth || img.width;
+  const imgH = img.naturalHeight || img.height;
+  const { cellWidth, cellHeight, outputWidth, outputHeight } = getSliceGeometry(
+    imgW,
+    imgH,
+    rows,
+    cols,
+    trimX,
+    trimY,
+  );
+  if (outputWidth <= 0 || outputHeight <= 0 || targetIds.length === 0) {
+    return {};
+  }
+
+  const maxOffsetX = Math.max(0, outputWidth - 1);
+  const maxOffsetY = Math.max(0, outputHeight - 1);
+  const clamp = (v: number, limit: number) =>
+    Math.max(-limit, Math.min(limit, v));
+
+  const scratch = document.createElement('canvas');
+  scratch.width = outputWidth;
+  scratch.height = outputHeight;
+
+  const measured: Array<{
+    id: number;
+    current: CellOffset;
+    bounds: ContentBounds;
+  }> = [];
+
+  for (const id of targetIds) {
+    const row = Math.floor(id / cols);
+    const col = id % cols;
+    const current = currentOffsets[id] ?? { x: 0, y: 0 };
+    const bounds = getCellContentBounds(
+      img,
+      row,
+      col,
+      cellWidth,
+      cellHeight,
+      trimX,
+      trimY,
+      current,
+      masks[id],
+      scratch,
+    );
+    if (bounds) {
+      measured.push({ id, current, bounds });
+    }
+  }
+
+  if (measured.length === 0) return {};
+
+  // For baseline alignment, place the shared ground line so the tallest sprite
+  // in the group sits vertically centered (equal top/bottom breathing room),
+  // while shorter sprites stand on that exact same baseline.
+  const maxSpriteHeight = measured.reduce(
+    (max, item) => Math.max(max, item.bounds.maxY - item.bounds.minY + 1),
+    0,
+  );
+  const sharedBaselineY = Math.min(
+    outputHeight,
+    Math.round((outputHeight + maxSpriteHeight) / 2),
+  );
+
+  const updates: CellOffsets = {};
+  for (const { id, current, bounds } of measured) {
+    const contentCenterX = (bounds.minX + bounds.maxX + 1) / 2;
+    const nextX = clamp(
+      Math.round(current.x + (outputWidth / 2 - contentCenterX)),
+      maxOffsetX,
+    );
+
+    const rawNextY =
+      mode === 'center'
+        ? current.y + (outputHeight / 2 - (bounds.minY + bounds.maxY + 1) / 2)
+        : current.y + (sharedBaselineY - (bounds.maxY + 1));
+
+    const nextY = clamp(Math.round(rawNextY), maxOffsetY);
+    updates[id] = { x: nextX, y: nextY };
+  }
+
+  return updates;
+};
+
+/**
+ * Aligns each target cell's visible sprite so its horizontal center (X) and
+ * bottom edge (baseline/feet Y) match the visible sprite in `referenceId`
+ * at its current offset.
+ */
+export const computeMatchReferenceOffsets = (
+  img: HTMLImageElement,
+  rows: number,
+  cols: number,
+  trimX: number,
+  trimY: number,
+  referenceId: number,
+  targetIds: number[],
+  currentOffsets: CellOffsets = {},
+  masks: CellMasks = {},
+): CellOffsets => {
+  const imgW = img.naturalWidth || img.width;
+  const imgH = img.naturalHeight || img.height;
+  const { cellWidth, cellHeight, outputWidth, outputHeight } = getSliceGeometry(
+    imgW,
+    imgH,
+    rows,
+    cols,
+    trimX,
+    trimY,
+  );
+  if (outputWidth <= 0 || outputHeight <= 0 || targetIds.length === 0) {
+    return {};
+  }
+
+  const maxOffsetX = Math.max(0, outputWidth - 1);
+  const maxOffsetY = Math.max(0, outputHeight - 1);
+  const clamp = (v: number, limit: number) =>
+    Math.max(-limit, Math.min(limit, v));
+
+  const scratch = document.createElement('canvas');
+  scratch.width = outputWidth;
+  scratch.height = outputHeight;
+
+  const refRow = Math.floor(referenceId / cols);
+  const refCol = referenceId % cols;
+  const refOffset = currentOffsets[referenceId] ?? { x: 0, y: 0 };
+  const refBounds = getCellContentBounds(
+    img,
+    refRow,
+    refCol,
+    cellWidth,
+    cellHeight,
+    trimX,
+    trimY,
+    refOffset,
+    masks[referenceId],
+    scratch,
+  );
+  if (!refBounds) return {};
+
+  const refCenterX = (refBounds.minX + refBounds.maxX + 1) / 2;
+  const refBottomY = refBounds.maxY + 1;
+
+  const updates: CellOffsets = {};
+  for (const id of targetIds) {
+    if (id === referenceId) continue;
+    const row = Math.floor(id / cols);
+    const col = id % cols;
+    const current = currentOffsets[id] ?? { x: 0, y: 0 };
+    const bounds = getCellContentBounds(
+      img,
+      row,
+      col,
+      cellWidth,
+      cellHeight,
+      trimX,
+      trimY,
+      current,
+      masks[id],
+      scratch,
+    );
+    if (!bounds) continue;
+
+    const contentCenterX = (bounds.minX + bounds.maxX + 1) / 2;
+    const nextX = clamp(
+      Math.round(current.x + (refCenterX - contentCenterX)),
+      maxOffsetX,
+    );
+    const nextY = clamp(
+      Math.round(current.y + (refBottomY - (bounds.maxY + 1))),
+      maxOffsetY,
+    );
+    updates[id] = { x: nextX, y: nextY };
+  }
+
+  return updates;
 };
 
 /** Releases the blob URLs held by a batch of slices. */

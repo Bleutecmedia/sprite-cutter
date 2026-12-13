@@ -1,13 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlignEndHorizontal,
   ArrowLeftRight,
   Check,
   Crosshair,
   Eraser,
+  Focus,
   Grid,
   MousePointerClick,
   Move,
   RotateCcw,
+  Target,
   Undo2,
   X,
   ZoomIn,
@@ -22,9 +25,12 @@ import {
   Translations,
 } from '../types';
 import {
+  AutoAlignMode,
   SliceGeometry,
   applyEraserStrokes,
+  computeAutoAlignOffsets,
   computeCellSnapOffset,
+  computeMatchReferenceOffsets,
 } from '../utils/imageProcessing';
 
 interface SlicePreviewProps {
@@ -44,6 +50,7 @@ interface SlicePreviewProps {
   selectedFrames: number[];
   canUndoMask: boolean;
   onChangeOffset: (id: number, offset: CellOffset) => void;
+  onChangeOffsets: (updates: CellOffsets) => void;
   onResetOffsets: () => void;
   onAddStroke: (id: number, stroke: EraserStroke) => void;
   onUndoStroke: () => void;
@@ -195,6 +202,7 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
   selectedFrames,
   canUndoMask,
   onChangeOffset,
+  onChangeOffsets,
   onResetOffsets,
   onAddStroke,
   onUndoStroke,
@@ -236,6 +244,7 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
     fromSlot: number;
     overSlot: number;
   } | null>(null);
+  const [referenceId, setReferenceId] = useState<number | null>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragState | null>(null);
@@ -247,7 +256,12 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
   useEffect(() => {
     setZoom(1);
     setBaseSize(null);
+    setReferenceId(null);
   }, [imageSrc]);
+
+  useEffect(() => {
+    setReferenceId(null);
+  }, [rows, cols]);
 
   const applyZoom = (nextZoom: number) => {
     const clamped = clamp(
@@ -279,6 +293,54 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
     }
   };
 
+  const handleAutoAlign = (mode: AutoAlignMode) => {
+    const img = imgRef.current;
+    if (!img || !geometry) return;
+    const total = gridRows * gridCols;
+    const targetIds =
+      selectedFrames.length > 0
+        ? selectedFrames
+        : Array.from({ length: total }, (_, i) => i);
+    const updates = computeAutoAlignOffsets(
+      img,
+      gridRows,
+      gridCols,
+      trimX,
+      trimY,
+      mode,
+      targetIds,
+      offsets,
+      masks,
+    );
+    if (Object.keys(updates).length > 0) {
+      onChangeOffsets(updates);
+    }
+  };
+
+  const handleMatchReference = () => {
+    const img = imgRef.current;
+    if (!img || !geometry || referenceId === null) return;
+    const total = gridRows * gridCols;
+    const targetIds =
+      selectedFrames.length > 0
+        ? selectedFrames
+        : Array.from({ length: total }, (_, i) => i);
+    const updates = computeMatchReferenceOffsets(
+      img,
+      gridRows,
+      gridCols,
+      trimX,
+      trimY,
+      referenceId,
+      targetIds,
+      offsets,
+      masks,
+    );
+    if (Object.keys(updates).length > 0) {
+      onChangeOffsets(updates);
+    }
+  };
+
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (!e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
@@ -302,6 +364,8 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
         : baseOrder,
     [baseOrder, liveReorder],
   );
+  const referenceSlotIndex =
+    referenceId !== null ? baseOrder.indexOf(referenceId) : -1;
   const hasReordered = useMemo(
     () => baseOrder.some((srcId, slot) => srcId !== slot),
     [baseOrder],
@@ -396,6 +460,8 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
 
     const rect = gridRef.current.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
+
+    setReferenceId(id);
 
     const current = offsets[id] ?? { x: 0, y: 0 };
     const row = Math.floor(id / gridCols);
@@ -638,6 +704,7 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
       return;
     }
 
+    setReferenceId(id);
     const current = offsets[id] ?? { x: 0, y: 0 };
     const step = e.shiftKey ? 5 : 1;
     const maxOffsetX = Math.max(0, geometry.outputWidth - 1);
@@ -760,6 +827,40 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
                 {texts.toolReorder}
               </button>
             </div>
+
+            {tool === 'move' && geometry && (
+              <div className="inline-flex items-center rounded-lg border border-gray-200 bg-gray-50 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => handleAutoAlign('center')}
+                  title={texts.autoCenterHint}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-gray-700 hover:text-indigo-700 hover:bg-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                >
+                  <Focus size={13} />
+                  {texts.autoCenter}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAutoAlign('bottom')}
+                  title={texts.alignBottomHint}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-gray-700 hover:text-indigo-700 hover:bg-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                >
+                  <AlignEndHorizontal size={13} />
+                  {texts.alignBottom}
+                </button>
+                {referenceSlotIndex !== -1 && (
+                  <button
+                    type="button"
+                    onClick={handleMatchReference}
+                    title={texts.matchReferenceHint}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  >
+                    <Target size={13} />
+                    {texts.matchReference} #{referenceSlotIndex + 1}
+                  </button>
+                )}
+              </div>
+            )}
 
             {(tool === 'select' || selectedFrames.length > 0) && (
               <div className="inline-flex items-center gap-1">
@@ -1204,16 +1305,28 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
                     </>
                   )}
 
-                  {/* Reorder badge & active drag highlight */}
-                  {(tool === 'reorder' || hasReordered) && (
+                  {/* Active move reference frame highlight */}
+                  {tool === 'move' && sourceId === referenceId && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 ring-2 ring-inset ring-emerald-500/85"
+                    />
+                  )}
+
+                  {/* Reorder / reference slot number badge & active drag highlight */}
+                  {(tool === 'reorder' ||
+                    hasReordered ||
+                    (tool === 'move' && sourceId === referenceId)) && (
                     <span
                       aria-hidden="true"
                       className={`pointer-events-none absolute bottom-1 left-1 px-1 py-0.5 rounded font-mono text-[10px] leading-none ${
                         isReorderingThis
                           ? 'bg-amber-500 text-white font-semibold'
-                          : isMovedSlot
-                            ? 'bg-indigo-600/85 text-white'
-                            : 'bg-gray-900/65 text-white'
+                          : tool === 'move' && sourceId === referenceId
+                            ? 'bg-emerald-600 text-white font-semibold'
+                            : isMovedSlot
+                              ? 'bg-indigo-600/85 text-white'
+                              : 'bg-gray-900/65 text-white'
                       }`}
                     >
                       {slotIndex + 1}
