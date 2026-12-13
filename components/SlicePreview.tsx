@@ -1,11 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
+  Check,
   Crosshair,
   Eraser,
   Grid,
+  MousePointerClick,
   Move,
   RotateCcw,
   Undo2,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -36,16 +40,25 @@ interface SlicePreviewProps {
   format: OutputFormat;
   offsets: CellOffsets;
   masks: CellMasks;
+  frameOrder: number[];
+  selectedFrames: number[];
   canUndoMask: boolean;
   onChangeOffset: (id: number, offset: CellOffset) => void;
   onResetOffsets: () => void;
   onAddStroke: (id: number, stroke: EraserStroke) => void;
   onUndoStroke: () => void;
   onClearMasks: () => void;
+  onReorderFrame: (fromSlot: number, toSlot: number) => void;
+  onResetOrder: () => void;
+  onToggleSelectFrame: (id: number, shiftKey: boolean) => void;
+  onSetFrameSelected: (id: number, selected: boolean) => void;
+  onSelectRow: (row: number, additive: boolean) => void;
+  onSelectAllFrames: () => void;
+  onClearSelection: () => void;
   texts: Translations;
 }
 
-type PreviewTool = 'move' | 'erase';
+type PreviewTool = 'move' | 'erase' | 'select' | 'reorder';
 
 interface DragState {
   id: number;
@@ -68,6 +81,26 @@ interface EraseState {
   pointerId: number;
   stroke: EraserStroke;
 }
+
+interface SelectDragState {
+  pointerId: number;
+  paintValue: boolean;
+  lastId: number;
+}
+
+interface ReorderDragState {
+  pointerId: number;
+  fromSlot: number;
+  overSlot: number;
+}
+
+const moveSlot = (order: number[], from: number, to: number): number[] => {
+  if (from === to) return order;
+  const next = [...order];
+  const [moved] = next.splice(from, 1);
+  next.splice(to, 0, moved);
+  return next;
+};
 
 const SNAP_SCREEN_PX = 8;
 const ZOOM_STEPS = [1, 1.5, 2, 3, 4, 6, 8] as const;
@@ -158,12 +191,21 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
   format,
   offsets,
   masks,
+  frameOrder,
+  selectedFrames,
   canUndoMask,
   onChangeOffset,
   onResetOffsets,
   onAddStroke,
   onUndoStroke,
   onClearMasks,
+  onReorderFrame,
+  onResetOrder,
+  onToggleSelectFrame,
+  onSetFrameSelected,
+  onSelectRow,
+  onSelectAllFrames,
+  onClearSelection,
   texts,
 }) => {
   const [tool, setTool] = useState<PreviewTool>('move');
@@ -190,10 +232,17 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
     y: number;
     diameterPx: number;
   } | null>(null);
+  const [liveReorder, setLiveReorder] = useState<{
+    fromSlot: number;
+    overSlot: number;
+  } | null>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragState | null>(null);
   const eraseRef = useRef<EraseState | null>(null);
+  const selectDragRef = useRef<SelectDragState | null>(null);
+  const reorderRef = useRef<ReorderDragState | null>(null);
+  const selectedSet = useMemo(() => new Set(selectedFrames), [selectedFrames]);
 
   useEffect(() => {
     setZoom(1);
@@ -238,6 +287,25 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
 
   const gridRows = clamp(rows, 1, maxGrid);
   const gridCols = clamp(cols, 1, maxGrid);
+  const totalCells = gridRows * gridCols;
+  const baseOrder = useMemo(
+    () =>
+      frameOrder.length === totalCells
+        ? frameOrder
+        : Array.from({ length: totalCells }, (_, i) => i),
+    [frameOrder, totalCells],
+  );
+  const displayOrder = useMemo(
+    () =>
+      liveReorder
+        ? moveSlot(baseOrder, liveReorder.fromSlot, liveReorder.overSlot)
+        : baseOrder,
+    [baseOrder, liveReorder],
+  );
+  const hasReordered = useMemo(
+    () => baseOrder.some((srcId, slot) => srcId !== slot),
+    [baseOrder],
+  );
   const hasOffsets = Object.keys(offsets).length > 0;
   const hasMasks = Object.keys(masks).length > 0;
 
@@ -273,10 +341,40 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
 
   const handlePointerDown = (
     e: React.PointerEvent<HTMLDivElement>,
+    slotIndex: number,
     id: number,
   ) => {
     if (e.button !== 0 || !imageSize || !geometry || !gridRef.current) return;
     if (geometry.outputWidth <= 0 || geometry.outputHeight <= 0) return;
+
+    if (tool === 'reorder') {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      e.currentTarget.focus();
+      reorderRef.current = {
+        pointerId: e.pointerId,
+        fromSlot: slotIndex,
+        overSlot: slotIndex,
+      };
+      setLiveReorder({ fromSlot: slotIndex, overSlot: slotIndex });
+      return;
+    }
+
+    if (tool === 'select') {
+      if (e.shiftKey) {
+        onToggleSelectFrame(id, true);
+        return;
+      }
+      const paintValue = !selectedSet.has(id);
+      onToggleSelectFrame(id, false);
+      e.currentTarget.setPointerCapture(e.pointerId);
+      e.currentTarget.focus();
+      selectDragRef.current = {
+        pointerId: e.pointerId,
+        paintValue,
+        lastId: id,
+      };
+      return;
+    }
 
     if (tool === 'erase') {
       const pt = toFramePoint(e);
@@ -353,6 +451,55 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (tool === 'reorder') {
+      const reorder = reorderRef.current;
+      if (!reorder || reorder.pointerId !== e.pointerId || !gridRef.current) {
+        return;
+      }
+      const rect = gridRef.current.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const col = clamp(
+        Math.floor(((e.clientX - rect.left) / rect.width) * gridCols),
+        0,
+        gridCols - 1,
+      );
+      const row = clamp(
+        Math.floor(((e.clientY - rect.top) / rect.height) * gridRows),
+        0,
+        gridRows - 1,
+      );
+      const overSlot = row * gridCols + col;
+      if (overSlot !== reorder.overSlot) {
+        reorder.overSlot = overSlot;
+        setLiveReorder({ fromSlot: reorder.fromSlot, overSlot });
+      }
+      return;
+    }
+
+    if (tool === 'select') {
+      const sel = selectDragRef.current;
+      if (!sel || sel.pointerId !== e.pointerId || !gridRef.current) return;
+      const rect = gridRef.current.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const col = clamp(
+        Math.floor(((e.clientX - rect.left) / rect.width) * gridCols),
+        0,
+        gridCols - 1,
+      );
+      const row = clamp(
+        Math.floor(((e.clientY - rect.top) / rect.height) * gridRows),
+        0,
+        gridRows - 1,
+      );
+      const hoveredSlot = row * gridCols + col;
+      const hoveredId = baseOrder[hoveredSlot] ?? hoveredSlot;
+      if (hoveredId !== sel.lastId) {
+        sel.lastId = hoveredId;
+        onSetFrameSelected(hoveredId, sel.paintValue);
+      }
+      return;
+    }
+
     if (tool === 'erase') {
       const pt = toFramePoint(e);
       if (pt) {
@@ -427,6 +574,29 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
   };
 
   const finishDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const reorder = reorderRef.current;
+    if (reorder && reorder.pointerId === e.pointerId) {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      const { fromSlot, overSlot } = reorder;
+      reorderRef.current = null;
+      setLiveReorder(null);
+      if (fromSlot !== overSlot) {
+        onReorderFrame(fromSlot, overSlot);
+      }
+      return;
+    }
+
+    const sel = selectDragRef.current;
+    if (sel && sel.pointerId === e.pointerId) {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      selectDragRef.current = null;
+      return;
+    }
+
     const erase = eraseRef.current;
     if (erase && erase.pointerId === e.pointerId) {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
@@ -557,7 +727,68 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
                 <Eraser size={13} />
                 {texts.toolErase}
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTool('select');
+                  setBrushCursor(null);
+                }}
+                aria-pressed={tool === 'select'}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                  tool === 'select'
+                    ? 'bg-white text-indigo-700 shadow-sm'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                <MousePointerClick size={13} />
+                {texts.toolSelect}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTool('reorder');
+                  setBrushCursor(null);
+                }}
+                aria-pressed={tool === 'reorder'}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                  tool === 'reorder'
+                    ? 'bg-white text-indigo-700 shadow-sm'
+                    : 'text-gray-600 hover:text-gray-900'
+                }`}
+              >
+                <ArrowLeftRight size={13} />
+                {texts.toolReorder}
+              </button>
             </div>
+
+            {(tool === 'select' || selectedFrames.length > 0) && (
+              <div className="inline-flex items-center gap-1">
+                {selectedFrames.length > 0 && (
+                  <span className="text-xs font-semibold text-indigo-700 bg-indigo-50 px-2 py-1 rounded-lg border border-indigo-200">
+                    {selectedFrames.length} / {gridRows * gridCols} {texts.selectedCount}
+                  </span>
+                )}
+                {tool === 'select' && selectedFrames.length < gridRows * gridCols && (
+                  <button
+                    type="button"
+                    onClick={onSelectAllFrames}
+                    className="px-2 py-1 rounded-lg text-xs font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  >
+                    {texts.selectAll}
+                  </button>
+                )}
+                {selectedFrames.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onClearSelection}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  >
+                    <X size={13} />
+                    {texts.clearSelection}
+                  </button>
+                )}
+              </div>
+            )}
 
             {tool === 'erase' && (
               <div
@@ -660,6 +891,17 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
                 {texts.resetPositions}
               </button>
             )}
+
+            {hasReordered && (
+              <button
+                type="button"
+                onClick={onResetOrder}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              >
+                <ArrowLeftRight size={13} />
+                {texts.resetOrder}
+              </button>
+            )}
           </div>
         </div>
 
@@ -718,19 +960,27 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
               gridTemplateRows: `repeat(${gridRows}, 1fr)`,
             }}
           >
-            {Array.from({ length: gridRows * gridCols }).map((_, i) => {
-              const row = Math.floor(i / gridCols);
-              const col = i % gridCols;
-              const offset = getActiveOffset(i);
-              const isDraggingThis = liveDrag?.id === i;
+            {Array.from({ length: totalCells }).map((_, slotIndex) => {
+              const sourceId = displayOrder[slotIndex] ?? slotIndex;
+              const slotRow = Math.floor(slotIndex / gridCols);
+              const slotCol = slotIndex % gridCols;
+              const srcRow = Math.floor(sourceId / gridCols);
+              const srcCol = sourceId % gridCols;
+              const offset = getActiveOffset(sourceId);
+              const isDraggingThis = liveDrag?.id === sourceId;
               const isShifted = offset.x !== 0 || offset.y !== 0;
-              const cellStrokes = masks[i] ?? [];
+              const isMovedSlot = sourceId !== slotIndex;
+              const isReorderingThis =
+                liveReorder !== null && liveReorder.overSlot === slotIndex;
+              const cellStrokes = masks[sourceId] ?? [];
               const allStrokes =
-                liveErase && liveErase.id === i
+                liveErase && liveErase.id === sourceId
                   ? [...cellStrokes, liveErase.stroke]
                   : cellStrokes;
               const hasCellMask = allStrokes.length > 0;
-              const needsCellCover = isShifted || hasCellMask;
+              const needsCellCover = isShifted || hasCellMask || isMovedSlot;
+              const hasSelection = selectedFrames.length > 0;
+              const isSelected = selectedSet.has(sourceId);
 
               const trimXPct =
                 geometry && geometry.cellWidth > 0
@@ -743,28 +993,66 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
 
               return (
                 <div
-                  key={i}
+                  key={slotIndex}
                   tabIndex={0}
                   role="application"
-                  aria-label={`slice_${row}_${col} (${formatSigned(offset.x)}, ${formatSigned(offset.y)})`}
-                  onPointerDown={(e) => handlePointerDown(e, i)}
+                  aria-label={`slice_${slotRow}_${slotCol} (${formatSigned(offset.x)}, ${formatSigned(offset.y)})`}
+                  onPointerDown={(e) =>
+                    handlePointerDown(e, slotIndex, sourceId)
+                  }
                   onPointerMove={handlePointerMove}
                   onPointerUp={finishDrag}
                   onPointerCancel={finishDrag}
-                  onDoubleClick={() => {
+                  onDoubleClick={(e) => {
                     if (tool === 'move' && isShifted) {
-                      onChangeOffset(i, { x: 0, y: 0 });
+                      onChangeOffset(sourceId, { x: 0, y: 0 });
+                    } else if (tool === 'select') {
+                      onSelectRow(slotRow, e.shiftKey);
                     }
                   }}
                   onKeyDown={(e) => {
-                    if (tool === 'move') handleKeyDown(e, i);
+                    if (tool === 'move') {
+                      handleKeyDown(e, sourceId);
+                    } else if (
+                      tool === 'select' &&
+                      (e.key === ' ' || e.key === 'Enter')
+                    ) {
+                      e.preventDefault();
+                      onToggleSelectFrame(sourceId, e.shiftKey);
+                    } else if (tool === 'reorder') {
+                      let targetSlot: number | null = null;
+                      if (e.key === 'ArrowLeft' && slotIndex > 0) {
+                        targetSlot = slotIndex - 1;
+                      } else if (
+                        e.key === 'ArrowRight' &&
+                        slotIndex < totalCells - 1
+                      ) {
+                        targetSlot = slotIndex + 1;
+                      } else if (
+                        e.key === 'ArrowUp' &&
+                        slotIndex >= gridCols
+                      ) {
+                        targetSlot = slotIndex - gridCols;
+                      } else if (
+                        e.key === 'ArrowDown' &&
+                        slotIndex + gridCols < totalCells
+                      ) {
+                        targetSlot = slotIndex + gridCols;
+                      }
+                      if (targetSlot !== null) {
+                        e.preventDefault();
+                        onReorderFrame(slotIndex, targetSlot);
+                      }
+                    }
                   }}
                   className={`group border-r border-b border-indigo-400/70 relative overflow-hidden touch-none select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-500 ${
                     tool === 'erase'
                       ? 'cursor-none'
-                      : isDraggingThis
-                        ? 'cursor-grabbing z-10'
-                        : 'cursor-grab'
+                      : tool === 'select'
+                        ? 'cursor-pointer'
+                        : isDraggingThis || isReorderingThis
+                          ? 'cursor-grabbing z-20'
+                          : 'cursor-grab'
                   } ${
                     needsCellCover
                       ? format === 'jpg'
@@ -775,7 +1063,7 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
                 >
                   {/* Edited cell preview: uses a live canvas when eraser
                       strokes are present, or a lightweight CSS-translated
-                      image when only shifted. */}
+                      image when shifted or moved to a different slot. */}
                   {hasCellMask && canRenderShifted && geometry ? (
                     <div
                       className="absolute overflow-hidden pointer-events-none"
@@ -788,8 +1076,8 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
                     >
                       <ErasedCellCanvas
                         img={imgRef.current}
-                        row={row}
-                        col={col}
+                        row={srcRow}
+                        col={srcCol}
                         geometry={geometry}
                         trimX={trimX}
                         trimY={trimY}
@@ -800,7 +1088,7 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
                       />
                     </div>
                   ) : (
-                    isShifted &&
+                    (isShifted || isMovedSlot) &&
                     canRenderShifted &&
                     imageSize &&
                     geometry && (
@@ -821,8 +1109,8 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
                           style={{
                             width: `${(imageSize.width / geometry.outputWidth) * 100}%`,
                             height: `${(imageSize.height / geometry.outputHeight) * 100}%`,
-                            left: `${-((col * geometry.cellWidth + trimX) / geometry.outputWidth) * 100}%`,
-                            top: `${-((row * geometry.cellHeight + trimY) / geometry.outputHeight) * 100}%`,
+                            left: `${-((srcCol * geometry.cellWidth + trimX) / geometry.outputWidth) * 100}%`,
+                            top: `${-((srcRow * geometry.cellHeight + trimY) / geometry.outputHeight) * 100}%`,
                             transform: `translate(${(offset.x / imageSize.width) * 100}%, ${(offset.y / imageSize.height) * 100}%)`,
                             imageRendering: zoom >= 2 ? 'pixelated' : undefined,
                           }}
@@ -893,6 +1181,50 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
                       {formatSigned(offset.x)},{formatSigned(offset.y)}
                     </span>
                   )}
+
+                  {/* Selection highlight / dim overlay */}
+                  {hasSelection && !isSelected && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 bg-gray-900/25 transition-colors"
+                    />
+                  )}
+                  {isSelected && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 ring-2 ring-inset ring-indigo-500 bg-indigo-500/10"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-1 right-1 w-4 h-4 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-sm"
+                      >
+                        <Check size={10} strokeWidth={3} />
+                      </span>
+                    </>
+                  )}
+
+                  {/* Reorder badge & active drag highlight */}
+                  {(tool === 'reorder' || hasReordered) && (
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute bottom-1 left-1 px-1 py-0.5 rounded font-mono text-[10px] leading-none ${
+                        isReorderingThis
+                          ? 'bg-amber-500 text-white font-semibold'
+                          : isMovedSlot
+                            ? 'bg-indigo-600/85 text-white'
+                            : 'bg-gray-900/65 text-white'
+                      }`}
+                    >
+                      {slotIndex + 1}
+                    </span>
+                  )}
+                  {isReorderingThis && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 ring-2 ring-inset ring-amber-500 bg-amber-500/15"
+                    />
+                  )}
                 </div>
               );
             })}
@@ -925,7 +1257,13 @@ const SlicePreview: React.FC<SlicePreviewProps> = ({
       <div className="px-4 py-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600">
         {imageName && <p className="truncate">{imageName}</p>}
         <p className="text-gray-500">
-          {tool === 'erase' ? texts.eraseHint : texts.dragToCenter}
+          {tool === 'erase'
+            ? texts.eraseHint
+            : tool === 'select'
+              ? texts.selectHint
+              : tool === 'reorder'
+                ? texts.reorderHint
+                : texts.dragToCenter}
         </p>
       </div>
     </section>

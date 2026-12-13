@@ -217,6 +217,7 @@ export const sliceImage = async (
   signal?: AbortSignal,
   offsets?: CellOffsets,
   masks?: CellMasks,
+  frameOrder?: number[],
 ): Promise<SlicedImage[]> => {
   const img = await loadImage(imageSrc);
 
@@ -245,53 +246,57 @@ export const sliceImage = async (
   if (!ctx) return [];
 
   const slices: SlicedImage[] = [];
-  let idCounter = 0;
+  const total = rows * cols;
+  const hasCustomOrder = frameOrder && frameOrder.length === total;
 
-  for (let y = 0; y < rows; y++) {
-    for (let x = 0; x < cols; x++) {
-      if (signal?.aborted) {
-        // Caller moved on; drop what we produced so far rather than leak it.
-        releaseSlices(slices);
-        return [];
-      }
-
-      const id = idCounter++;
-      ctx.clearRect(0, 0, outputWidth, outputHeight);
-
-      if (format === 'jpg') {
-        // JPEG has no alpha; without this transparent pixels turn black.
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, outputWidth, outputHeight);
-      }
-
-      const offset = offsets?.[id];
-      const dx = Math.round(offset?.x ?? 0);
-      const dy = Math.round(offset?.y ?? 0);
-
-      // Draw the full sheet shifted so the cell's origin lands at (dx, dy).
-      // This samples beyond the nominal cell boundary when a sprite was cut
-      // off at an edge, while the canvas clips cleanly to outputWidth×outputHeight.
-      ctx.drawImage(
-        img,
-        -(x * cellWidth + trimX) + dx,
-        -(y * cellHeight + trimY) + dy,
-      );
-      applyEraserStrokes(
-        ctx,
-        masks?.[id],
-        format === 'jpg' ? '#ffffff' : undefined,
-      );
-
-      const blob = await canvasToBlob(canvas, mimeType);
-      if (!blob) continue;
-
-      slices.push({
-        id,
-        url: URL.createObjectURL(blob),
-        blob,
-        fileName: `slice_${y}_${x}${ext}`,
-      });
+  for (let slotIndex = 0; slotIndex < total; slotIndex++) {
+    if (signal?.aborted) {
+      // Caller moved on; drop what we produced so far rather than leak it.
+      releaseSlices(slices);
+      return [];
     }
+
+    const sourceId = hasCustomOrder ? frameOrder[slotIndex] : slotIndex;
+    const srcY = Math.floor(sourceId / cols);
+    const srcX = sourceId % cols;
+    const outY = Math.floor(slotIndex / cols);
+    const outX = slotIndex % cols;
+
+    ctx.clearRect(0, 0, outputWidth, outputHeight);
+
+    if (format === 'jpg') {
+      // JPEG has no alpha; without this transparent pixels turn black.
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, outputWidth, outputHeight);
+    }
+
+    const offset = offsets?.[sourceId];
+    const dx = Math.round(offset?.x ?? 0);
+    const dy = Math.round(offset?.y ?? 0);
+
+    // Draw the full sheet shifted so the cell's origin lands at (dx, dy).
+    // This samples beyond the nominal cell boundary when a sprite was cut
+    // off at an edge, while the canvas clips cleanly to outputWidth×outputHeight.
+    ctx.drawImage(
+      img,
+      -(srcX * cellWidth + trimX) + dx,
+      -(srcY * cellHeight + trimY) + dy,
+    );
+    applyEraserStrokes(
+      ctx,
+      masks?.[sourceId],
+      format === 'jpg' ? '#ffffff' : undefined,
+    );
+
+    const blob = await canvasToBlob(canvas, mimeType);
+    if (!blob) continue;
+
+    slices.push({
+      id: sourceId,
+      url: URL.createObjectURL(blob),
+      blob,
+      fileName: `slice_${outY}_${outX}${ext}`,
+    });
   }
 
   if (signal?.aborted) {
@@ -353,6 +358,7 @@ export const downloadSpriteSheet = async (
   offsets?: CellOffsets,
   masks?: CellMasks,
   fileName: string = 'spritesheet.png',
+  frameOrder?: number[],
 ): Promise<void> => {
   if (!rows || rows < 1 || !cols || cols < 1) return;
 
@@ -385,29 +391,34 @@ export const downloadSpriteSheet = async (
     sheetCtx.fillRect(0, 0, sheetCanvas.width, sheetCanvas.height);
   }
 
-  let idCounter = 0;
-  for (let y = 0; y < rows; y++) {
-    for (let x = 0; x < cols; x++) {
-      const id = idCounter++;
-      cellCtx.clearRect(0, 0, outputWidth, outputHeight);
-      if (fillColor) {
-        cellCtx.fillStyle = fillColor;
-        cellCtx.fillRect(0, 0, outputWidth, outputHeight);
-      }
+  const total = rows * cols;
+  const hasCustomOrder = frameOrder && frameOrder.length === total;
 
-      const offset = offsets?.[id];
-      const dx = Math.round(offset?.x ?? 0);
-      const dy = Math.round(offset?.y ?? 0);
+  for (let slotIndex = 0; slotIndex < total; slotIndex++) {
+    const sourceId = hasCustomOrder ? frameOrder[slotIndex] : slotIndex;
+    const srcY = Math.floor(sourceId / cols);
+    const srcX = sourceId % cols;
+    const outY = Math.floor(slotIndex / cols);
+    const outX = slotIndex % cols;
 
-      cellCtx.drawImage(
-        img,
-        -(x * cellWidth + trimX) + dx,
-        -(y * cellHeight + trimY) + dy,
-      );
-      applyEraserStrokes(cellCtx, masks?.[id], fillColor);
-
-      sheetCtx.drawImage(cellCanvas, x * outputWidth, y * outputHeight);
+    cellCtx.clearRect(0, 0, outputWidth, outputHeight);
+    if (fillColor) {
+      cellCtx.fillStyle = fillColor;
+      cellCtx.fillRect(0, 0, outputWidth, outputHeight);
     }
+
+    const offset = offsets?.[sourceId];
+    const dx = Math.round(offset?.x ?? 0);
+    const dy = Math.round(offset?.y ?? 0);
+
+    cellCtx.drawImage(
+      img,
+      -(srcX * cellWidth + trimX) + dx,
+      -(srcY * cellHeight + trimY) + dy,
+    );
+    applyEraserStrokes(cellCtx, masks?.[sourceId], fillColor);
+
+    sheetCtx.drawImage(cellCanvas, outX * outputWidth, outY * outputHeight);
   }
 
   const mimeType = format === 'png' ? 'image/png' : 'image/jpeg';

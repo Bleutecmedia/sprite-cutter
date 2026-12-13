@@ -94,10 +94,18 @@ export interface Translations {
   zoomReset: string;
   toolMove: string;
   toolErase: string;
+  toolSelect: string;
+  toolReorder: string;
   brushSize: string;
   undoErase: string;
   clearErases: string;
   eraseHint: string;
+  selectHint: string;
+  reorderHint: string;
+  resetOrder: string;
+  selectAll: string;
+  clearSelection: string;
+  selectedCount: string;
   downloadSpriteSheet: string;
   downloadAll: string;
   /** Shorter forms for the mobile action bar, where two buttons share a row. */

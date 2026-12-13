@@ -22,6 +22,8 @@ export interface GifEncodeOptions {
   trimY: number;
   offsets?: CellOffsets;
   masks?: CellMasks;
+  /** Optional subset of cell indices (row-major) to encode. Defaults to all cells. */
+  frameIndices?: number[];
   fps: number;
   loop: boolean;
   signal?: AbortSignal;
@@ -51,6 +53,7 @@ export const encodeGif = async ({
   trimY,
   offsets,
   masks,
+  frameIndices,
   fps,
   loop,
   signal,
@@ -83,60 +86,64 @@ export const encodeGif = async ({
 
   const gif = GIFEncoder();
   const delay = Math.round(1000 / Math.min(Math.max(fps, 1), MAX_FPS));
-  const total = rows * cols;
+  const cellCount = rows * cols;
+  const indices =
+    frameIndices && frameIndices.length > 0
+      ? frameIndices.filter((i) => i >= 0 && i < cellCount)
+      : Array.from({ length: cellCount }, (_, i) => i);
+  const total = indices.length;
   let done = 0;
 
-  for (let y = 0; y < rows; y++) {
-    for (let x = 0; x < cols; x++) {
-      if (signal?.aborted) throw abortError();
+  for (const cellId of indices) {
+    if (signal?.aborted) throw abortError();
 
-      const cellId = y * cols + x;
-      const offset = offsets?.[cellId];
-      const dx = Math.round(offset?.x ?? 0);
-      const dy = Math.round(offset?.y ?? 0);
+    const y = Math.floor(cellId / cols);
+    const x = cellId % cols;
+    const offset = offsets?.[cellId];
+    const dx = Math.round(offset?.x ?? 0);
+    const dy = Math.round(offset?.y ?? 0);
 
-      // No white fill here, unlike the JPG slice path — alpha has to survive
-      // as far as quantize() for the transparent index to exist. Draw the full
-      // sheet shifted so pixels just outside the nominal cell boundary can be
-      // pulled back into the frame.
-      ctx.clearRect(0, 0, outputWidth, outputHeight);
-      ctx.drawImage(
-        img,
-        -(x * cellWidth + trimX) + dx,
-        -(y * cellHeight + trimY) + dy,
-      );
-      applyEraserStrokes(ctx, masks?.[cellId]);
+    // No white fill here, unlike the JPG slice path — alpha has to survive
+    // as far as quantize() for the transparent index to exist. Draw the full
+    // sheet shifted so pixels just outside the nominal cell boundary can be
+    // pulled back into the frame.
+    ctx.clearRect(0, 0, outputWidth, outputHeight);
+    ctx.drawImage(
+      img,
+      -(x * cellWidth + trimX) + dx,
+      -(y * cellHeight + trimY) + dy,
+    );
+    applyEraserStrokes(ctx, masks?.[cellId]);
 
-      const { data } = ctx.getImageData(0, 0, outputWidth, outputHeight);
-      const palette = quantize(data, 256, {
-        format: 'rgba4444',
-        oneBitAlpha: true,
-      });
-      const index = applyPalette(data, palette, 'rgba4444');
+    const { data } = ctx.getImageData(0, 0, outputWidth, outputHeight);
+    const palette = quantize(data, 256, {
+      format: 'rgba4444',
+      oneBitAlpha: true,
+    });
+    const index = applyPalette(data, palette, 'rgba4444');
 
-      // oneBitAlpha snaps palette alpha to 0x00 or 0xFF, so a fully
-      // transparent entry is exact. Opaque frames simply have none.
-      const transparentIndex = palette.findIndex((color) => color[3] === 0);
+    // oneBitAlpha snaps palette alpha to 0x00 or 0xFF, so a fully
+    // transparent entry is exact. Opaque frames simply have none.
+    const transparentIndex = palette.findIndex((color) => color[3] === 0);
 
-      gif.writeFrame(index, outputWidth, outputHeight, {
-        palette,
-        delay,
-        transparent: transparentIndex !== -1,
-        transparentIndex: transparentIndex === -1 ? 0 : transparentIndex,
-        // Clear back to the background between frames, otherwise the previous
-        // frame shows through wherever this one is transparent.
-        dispose: 2,
-        // Read from the first frame only.
-        ...(done === 0 ? { repeat: loop ? 0 : -1 } : {}),
-      });
+    gif.writeFrame(index, outputWidth, outputHeight, {
+      palette,
+      delay,
+      transparent: transparentIndex !== -1,
+      transparentIndex: transparentIndex === -1 ? 0 : transparentIndex,
+      // Clear back to the background between frames, otherwise the previous
+      // frame shows through wherever this one is transparent.
+      dispose: 2,
+      // Read from the first frame only.
+      ...(done === 0 ? { repeat: loop ? 0 : -1 } : {}),
+    });
 
-      done++;
-      onProgress?.(done, total);
+    done++;
+    onProgress?.(done, total);
 
-      // Yield so the progress indicator can paint; quantize is a few ms per
-      // frame but a dense grid would otherwise lock the tab for seconds.
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
+    // Yield so the progress indicator can paint; quantize is a few ms per
+    // frame but a dense grid would otherwise lock the tab for seconds.
+    await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
   if (signal?.aborted) throw abortError();

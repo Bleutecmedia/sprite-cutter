@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   Download,
   RefreshCw,
   Layers,
@@ -12,6 +13,7 @@ import {
   Upload,
   AlertTriangle,
   Film,
+  X,
 } from 'lucide-react';
 import {
   CellMasks,
@@ -76,6 +78,8 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
   const [cellOffsets, setCellOffsets] = useState<CellOffsets>({});
   const [cellMasks, setCellMasks] = useState<CellMasks>({});
   const [maskHistory, setMaskHistory] = useState<number[]>([]);
+  const [frameOrder, setFrameOrder] = useState<number[]>([]);
+  const [selectedFrames, setSelectedFrames] = useState<number[]>([]);
   const [slicedImages, setSlicedImages] = useState<SlicedImage[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
@@ -108,6 +112,7 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
   const activeSlices = useRef<SlicedImage[]>([]);
   const activeGifUrl = useRef<string | null>(null);
   const gifAbortRef = useRef<AbortController | null>(null);
+  const lastSelectedIdRef = useRef<number | null>(null);
 
   const publishSlices = useCallback((next: SlicedImage[]) => {
     releaseSlices(activeSlices.current);
@@ -143,6 +148,7 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
           controller.signal,
           cellOffsets,
           cellMasks,
+          frameOrder,
         );
         if (controller.signal.aborted) return;
         publishSlices(slices);
@@ -159,23 +165,43 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [imageSrc, config, cellOffsets, cellMasks, publishSlices, texts.errorSlice]);
+  }, [
+    imageSrc,
+    config,
+    cellOffsets,
+    cellMasks,
+    frameOrder,
+    publishSlices,
+    texts.errorSlice,
+  ]);
 
-  // Any change to the artwork, per-cell alignment, eraser strokes or timing
-  // makes an already-encoded GIF stale, so drop it rather than show something
-  // that no longer matches the settings on screen.
+  // Any change to the artwork, per-cell alignment, eraser strokes, order,
+  // selection or timing makes an already-encoded GIF stale, so drop it rather
+  // than show something that no longer matches the settings on screen.
   useEffect(() => {
     gifAbortRef.current?.abort();
     publishGif(null);
     setGifProgress(0);
-  }, [imageSrc, config, cellOffsets, cellMasks, gifConfig, publishGif]);
+  }, [
+    imageSrc,
+    config,
+    cellOffsets,
+    cellMasks,
+    frameOrder,
+    selectedFrames,
+    gifConfig,
+    publishGif,
+  ]);
 
   // Changing the grid dimensions invalidates cell indices and sizes, so clear
-  // per-cell manual offsets and eraser masks.
+  // per-cell manual offsets, eraser masks, frame order and selection.
   useEffect(() => {
     setCellOffsets({});
     setCellMasks({});
     setMaskHistory([]);
+    setFrameOrder([]);
+    setSelectedFrames([]);
+    lastSelectedIdRef.current = null;
   }, [config.rows, config.cols]);
 
   // Release every outstanding blob URL when the app unmounts.
@@ -205,6 +231,9 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
         setCellOffsets({});
         setCellMasks({});
         setMaskHistory([]);
+        setFrameOrder([]);
+        setSelectedFrames([]);
+        lastSelectedIdRef.current = null;
         setImageSize({ width: img.width, height: img.height });
         setImageSrc(src);
       };
@@ -226,6 +255,9 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
     setCellOffsets({});
     setCellMasks({});
     setMaskHistory([]);
+    setFrameOrder([]);
+    setSelectedFrames([]);
+    lastSelectedIdRef.current = null;
     setGifConfig(DEFAULT_GIF_CONFIG);
     setError(null);
   };
@@ -236,6 +268,9 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
     setCellOffsets({});
     setCellMasks({});
     setMaskHistory([]);
+    setFrameOrder([]);
+    setSelectedFrames([]);
+    lastSelectedIdRef.current = null;
     setGifConfig(DEFAULT_GIF_CONFIG);
   };
 
@@ -281,6 +316,117 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
     setMaskHistory([]);
   }, []);
 
+  const totalCells = config.rows * config.cols;
+  const effectiveOrder = useMemo(
+    () =>
+      frameOrder.length === totalCells
+        ? frameOrder
+        : Array.from({ length: totalCells }, (_, i) => i),
+    [frameOrder, totalCells],
+  );
+  const hasReordered = useMemo(
+    () => effectiveOrder.some((srcId, slot) => srcId !== slot),
+    [effectiveOrder],
+  );
+
+  const handleReorderFrame = useCallback(
+    (fromSlot: number, toSlot: number) => {
+      if (fromSlot === toSlot) return;
+      setFrameOrder((current) => {
+        const base =
+          current.length === totalCells
+            ? [...current]
+            : Array.from({ length: totalCells }, (_, i) => i);
+        if (
+          fromSlot < 0 ||
+          fromSlot >= base.length ||
+          toSlot < 0 ||
+          toSlot >= base.length
+        ) {
+          return current;
+        }
+        const [moved] = base.splice(fromSlot, 1);
+        base.splice(toSlot, 0, moved);
+        return base.some((srcId, slot) => srcId !== slot) ? base : [];
+      });
+    },
+    [totalCells],
+  );
+
+  const handleResetOrder = useCallback(() => {
+    setFrameOrder([]);
+  }, []);
+
+  const handleToggleSelectFrame = useCallback(
+    (id: number, shiftKey: boolean) => {
+      const anchor = lastSelectedIdRef.current;
+      lastSelectedIdRef.current = id;
+      setSelectedFrames((current) => {
+        const next = new Set(current);
+        if (shiftKey && anchor !== null) {
+          const slotA = effectiveOrder.indexOf(anchor);
+          const slotB = effectiveOrder.indexOf(id);
+          if (slotA !== -1 && slotB !== -1) {
+            const start = Math.min(slotA, slotB);
+            const end = Math.max(slotA, slotB);
+            for (let s = start; s <= end; s++) {
+              next.add(effectiveOrder[s]);
+            }
+          } else {
+            next.add(id);
+          }
+        } else if (next.has(id)) {
+          next.delete(id);
+        } else {
+          next.add(id);
+        }
+        return Array.from(next).sort((a, b) => a - b);
+      });
+    },
+    [effectiveOrder],
+  );
+
+  const handleSetFrameSelected = useCallback(
+    (id: number, selected: boolean) => {
+      lastSelectedIdRef.current = id;
+      setSelectedFrames((current) => {
+        const has = current.includes(id);
+        if (selected === has) return current;
+        if (selected) {
+          return [...current, id].sort((a, b) => a - b);
+        }
+        return current.filter((item) => item !== id);
+      });
+    },
+    [],
+  );
+
+  const handleSelectRow = useCallback(
+    (row: number, additive: boolean) => {
+      const rowStart = row * config.cols;
+      const rowIds = effectiveOrder.slice(rowStart, rowStart + config.cols);
+      lastSelectedIdRef.current = rowIds[rowIds.length - 1] ?? null;
+      setSelectedFrames((current) => {
+        if (!additive) return [...rowIds].sort((a, b) => a - b);
+        const next = new Set(current);
+        for (const id of rowIds) next.add(id);
+        return Array.from(next).sort((a, b) => a - b);
+      });
+    },
+    [config.cols, effectiveOrder],
+  );
+
+  const handleSelectAllFrames = useCallback(() => {
+    const total = config.rows * config.cols;
+    setSelectedFrames(Array.from({ length: total }, (_, i) => i));
+    lastSelectedIdRef.current = total > 0 ? total - 1 : null;
+  }, [config.rows, config.cols]);
+
+  const handleClearSelection = useCallback(() => {
+    setSelectedFrames([]);
+    lastSelectedIdRef.current = null;
+  }, []);
+
   const handleDownload = async () => {
     if (slicedImages.length === 0) return;
     setError(null);
@@ -308,6 +454,7 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
         cellOffsets,
         cellMasks,
         `${base}_spritesheet.${ext}`,
+        frameOrder,
       );
     } catch {
       setError(texts.errorSlice);
@@ -315,7 +462,9 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
   };
 
   const handleGenerateGif = async () => {
-    if (!imageSrc || slicedImages.length < 2) return;
+    const activeCount =
+      selectedFrames.length > 0 ? selectedFrames.length : slicedImages.length;
+    if (!imageSrc || activeCount < 2) return;
 
     gifAbortRef.current?.abort();
     const controller = new AbortController();
@@ -326,6 +475,12 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
     setError(null);
 
     try {
+      const gifFrameIndices =
+        selectedFrames.length > 0
+          ? effectiveOrder.filter((id) => selectedSet.has(id))
+          : hasReordered
+            ? effectiveOrder
+            : undefined;
       const blob = await encodeGif({
         imageSrc,
         rows: config.rows,
@@ -334,6 +489,7 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
         trimY: config.trimY,
         offsets: cellOffsets,
         masks: cellMasks,
+        frameIndices: gifFrameIndices,
         fps: gifConfig.fps,
         loop: gifConfig.loop,
         signal: controller.signal,
@@ -407,10 +563,22 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
         )
       : 0;
 
+  const selectedSet = useMemo(() => new Set(selectedFrames), [selectedFrames]);
+  const previewFrames = useMemo(
+    () =>
+      selectedFrames.length > 0
+        ? slicedImages.filter((img) => selectedSet.has(img.id))
+        : slicedImages,
+    [slicedImages, selectedFrames.length, selectedSet],
+  );
+
   // A single cell is a still image; there is nothing to animate.
   const canAnimate = slicedImages.length > 1;
+  const canExportGif = previewFrames.length > 1;
   const hasPreviewEdits =
-    Object.keys(cellOffsets).length > 0 || Object.keys(cellMasks).length > 0;
+    Object.keys(cellOffsets).length > 0 ||
+    Object.keys(cellMasks).length > 0 ||
+    hasReordered;
   const gifKb = gifBlob ? Math.round(gifBlob.size / 1024) : 0;
 
   // Trim is taken off both sides, so half the cell minus a pixel is as far as
@@ -566,7 +734,7 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
             onClick={handleGenerateGif}
             variant="secondary"
             fullWidth
-            disabled={!canAnimate || isProcessing || isEncoding}
+            disabled={!canExportGif || isProcessing || isEncoding}
             icon={<Film size={18} />}
           >
             {isEncoding
@@ -574,7 +742,7 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
               : texts.generateGif}
           </Button>
 
-          {!canAnimate && (
+          {!canExportGif && (
             <p className="text-xs text-gray-500 text-center">
               {texts.gifNeedsFrames}
             </p>
@@ -804,27 +972,54 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
                   format={config.format}
                   offsets={cellOffsets}
                   masks={cellMasks}
+                  frameOrder={frameOrder}
+                  selectedFrames={selectedFrames}
                   canUndoMask={maskHistory.length > 0}
                   onChangeOffset={handleChangeOffset}
                   onResetOffsets={() => setCellOffsets({})}
                   onAddStroke={handleAddStroke}
                   onUndoStroke={handleUndoStroke}
                   onClearMasks={handleClearMasks}
+                  onReorderFrame={handleReorderFrame}
+                  onResetOrder={handleResetOrder}
+                  onToggleSelectFrame={handleToggleSelectFrame}
+                  onSetFrameSelected={handleSetFrameSelected}
+                  onSelectRow={handleSelectRow}
+                  onSelectAllFrames={handleSelectAllFrames}
+                  onClearSelection={handleClearSelection}
                   texts={texts}
                 />
 
                 {canAnimate && (
                   <section className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6">
-                    <h2 className="font-semibold text-gray-900 flex items-center gap-2 mb-4">
-                      <Film size={18} className="text-indigo-600" />
-                      {texts.gifPreview}
-                    </h2>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                      <h2 className="font-semibold text-gray-900 flex items-center gap-2">
+                        <Film size={18} className="text-indigo-600" />
+                        {texts.gifPreview}
+                        {selectedFrames.length > 0 && (
+                          <span className="text-xs font-semibold text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-full border border-indigo-100">
+                            {previewFrames.length} / {slicedImages.length}{' '}
+                            {texts.selectedCount}
+                          </span>
+                        )}
+                      </h2>
+                      {selectedFrames.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleClearSelection}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-100 px-2 py-1 rounded-md transition-colors"
+                        >
+                          <X size={13} />
+                          {texts.clearSelection}
+                        </button>
+                      )}
+                    </div>
 
                     <div
                       className={`grid gap-6 ${gifUrl ? 'sm:grid-cols-2' : 'max-w-xs'}`}
                     >
                       <GifPreview
-                        frames={slicedImages}
+                        frames={previewFrames}
                         fps={gifConfig.fps}
                         isPlaying={isPlaying}
                         onTogglePlay={() => setIsPlaying((playing) => !playing)}
@@ -850,21 +1045,53 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
                 )}
 
                 <section className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6">
-                  <div className="flex items-center justify-between mb-4 gap-3">
+                  <div className="flex flex-wrap items-center justify-between mb-3 gap-3">
                     <h2 className="font-semibold text-gray-900 flex items-center gap-2">
                       <ImageIcon size={18} className="text-indigo-600" />
                       {texts.generated}
                       <span className="text-xs font-semibold text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-full border border-indigo-100">
                         {slicedImages.length}
                       </span>
+                      {selectedFrames.length > 0 && (
+                        <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
+                          {selectedFrames.length} {texts.selectedCount}
+                        </span>
+                      )}
                     </h2>
-                    {slicedImages.length > 0 && (
-                      <p className="text-xs text-gray-600">
-                        {config.format.toUpperCase()} · {averageKb} KB{' '}
-                        {texts.avgSize}
-                      </p>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {slicedImages.length > 1 &&
+                        selectedFrames.length < slicedImages.length && (
+                          <button
+                            type="button"
+                            onClick={handleSelectAllFrames}
+                            className="text-xs font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-100 px-2 py-1 rounded-md transition-colors"
+                          >
+                            {texts.selectAll}
+                          </button>
+                        )}
+                      {selectedFrames.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleClearSelection}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-gray-600 hover:text-gray-900 hover:bg-gray-100 px-2 py-1 rounded-md transition-colors"
+                        >
+                          <X size={13} />
+                          {texts.clearSelection}
+                        </button>
+                      )}
+                      {slicedImages.length > 0 && (
+                        <p className="text-xs text-gray-600">
+                          {config.format.toUpperCase()} · {averageKb} KB{' '}
+                          {texts.avgSize}
+                        </p>
+                      )}
+                    </div>
                   </div>
+                  {slicedImages.length > 1 && (
+                    <p className="text-xs text-gray-500 mb-3">
+                      {texts.selectHint}
+                    </p>
+                  )}
 
                   <div aria-live="polite" aria-busy={isProcessing}>
                     {isProcessing ? (
@@ -878,27 +1105,71 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
                         </p>
                       </div>
                     ) : (
-                      <ul className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-3 max-h-[300px] overflow-y-auto p-2 custom-scrollbar bg-gray-50 rounded-xl border border-gray-100">
-                        {slicedImages.map((img) => (
-                          <li
-                            key={img.id}
-                            className="aspect-square bg-white rounded-lg overflow-hidden border border-gray-200 relative group"
-                          >
-                            <img
-                              src={img.url}
-                              alt={img.fileName}
-                              className="w-full h-full object-contain p-1"
-                            />
-                            <a
-                              href={img.url}
-                              download={img.fileName}
-                              aria-label={`${texts.downloadSlice}: ${img.fileName}`}
-                              className="absolute inset-0 flex items-center justify-center bg-gray-900/60 text-white opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white"
+                      <ul
+                        role="listbox"
+                        aria-multiselectable="true"
+                        aria-label={texts.generated}
+                        className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-3 max-h-[300px] overflow-y-auto p-2 custom-scrollbar bg-gray-50 rounded-xl border border-gray-100"
+                      >
+                        {slicedImages.map((img, slotIndex) => {
+                          const hasSelection = selectedFrames.length > 0;
+                          const isSelected = selectedSet.has(img.id);
+                          return (
+                            <li
+                              key={img.id}
+                              onClick={(e) =>
+                                handleToggleSelectFrame(img.id, e.shiftKey)
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === ' ' || e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleToggleSelectFrame(img.id, e.shiftKey);
+                                }
+                              }}
+                              tabIndex={0}
+                              role="option"
+                              aria-selected={isSelected}
+                              className={`aspect-square bg-white rounded-lg overflow-hidden relative group cursor-pointer select-none transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                                isSelected
+                                  ? 'border-2 border-indigo-500 ring-2 ring-indigo-500/25'
+                                  : hasSelection
+                                    ? 'border border-gray-200 opacity-45 hover:opacity-85'
+                                    : 'border border-gray-200 hover:border-indigo-300'
+                              }`}
                             >
-                              <Download size={16} />
-                            </a>
-                          </li>
-                        ))}
+                              <img
+                                src={img.url}
+                                alt={img.fileName}
+                                draggable={false}
+                                className="w-full h-full object-contain p-1 pointer-events-none"
+                              />
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute top-1 left-1 px-1 py-0.5 rounded bg-gray-900/65 text-white font-mono text-[10px] leading-none"
+                              >
+                                {slotIndex + 1}
+                              </span>
+                              {isSelected && (
+                                <span
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute top-1 right-1 w-4 h-4 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-sm"
+                                >
+                                  <Check size={10} strokeWidth={3} />
+                                </span>
+                              )}
+                              <a
+                                href={img.url}
+                                download={img.fileName}
+                                onClick={(e) => e.stopPropagation()}
+                                aria-label={`${texts.downloadSlice}: ${img.fileName}`}
+                                title={texts.downloadSlice}
+                                className="absolute bottom-1 right-1 p-1.5 rounded-md bg-gray-900/75 text-white opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-indigo-600 transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                              >
+                                <Download size={12} />
+                              </a>
+                            </li>
+                          );
+                        })}
                       </ul>
                     )}
                   </div>
