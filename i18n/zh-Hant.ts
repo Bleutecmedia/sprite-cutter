@@ -78,6 +78,8 @@ const zhHant: Translations = {
   gifPreview: '動畫預覽',
   play: '播放',
   pause: '暫停',
+  prevFrame: '上一影格',
+  nextFrame: '下一影格',
   generateGif: '產生 GIF',
   encodingGif: '產生中',
   downloadGif: '下載 GIF',

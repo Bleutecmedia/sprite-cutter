@@ -78,6 +78,8 @@ const ko: Translations = {
   gifPreview: '애니메이션 미리보기',
   play: '재생',
   pause: '일시정지',
+  prevFrame: '이전 프레임',
+  nextFrame: '다음 프레임',
   generateGif: 'GIF 만들기',
   encodingGif: '만드는 중',
   downloadGif: 'GIF 저장',

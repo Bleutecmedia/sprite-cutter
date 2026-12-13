@@ -146,6 +146,8 @@ export interface Translations {
   gifPreview: string;
   play: string;
   pause: string;
+  prevFrame: string;
+  nextFrame: string;
   generateGif: string;
   encodingGif: string;
   downloadGif: string;

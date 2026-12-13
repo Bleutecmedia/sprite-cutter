@@ -78,6 +78,8 @@ const es: Translations = {
   gifPreview: 'Vista previa de la animación',
   play: 'Reproducir',
   pause: 'Pausar',
+  prevFrame: 'Atrás',
+  nextFrame: 'Adelante',
   generateGif: 'Generar GIF',
   encodingGif: 'Generando',
   downloadGif: 'Descargar GIF',

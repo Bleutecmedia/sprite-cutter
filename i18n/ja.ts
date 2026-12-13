@@ -78,6 +78,8 @@ const ja: Translations = {
   gifPreview: 'アニメーションのプレビュー',
   play: '再生',
   pause: '一時停止',
+  prevFrame: '前のコマ',
+  nextFrame: '次のコマ',
   generateGif: 'GIF を作成',
   encodingGif: '作成中',
   downloadGif: 'GIF を保存',

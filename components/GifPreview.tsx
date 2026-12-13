@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Play, Pause } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Play, Pause } from 'lucide-react';
 import { SlicedImage, Translations } from '../types';
 
 interface GifPreviewProps {
@@ -68,6 +68,15 @@ const GifPreview: React.FC<GifPreviewProps> = ({
 
   const safeCurrent = current % frames.length;
   const activeFrameNumber = frameNumbers?.[safeCurrent] ?? safeCurrent + 1;
+  const canStep = !isPlaying && frames.length > 1;
+
+  const stepPrev = () => {
+    setCurrent((index) => (index - 1 + frames.length) % frames.length);
+  };
+
+  const stepNext = () => {
+    setCurrent((index) => (index + 1) % frames.length);
+  };
 
   return (
     <div className="flex flex-col gap-3">
@@ -89,16 +98,38 @@ const GifPreview: React.FC<GifPreviewProps> = ({
         </span>
       </div>
 
-      <div className="flex items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={onTogglePlay}
-          aria-label={isPlaying ? texts.pause : texts.play}
-          className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-        >
-          {isPlaying ? <Pause size={16} /> : <Play size={16} />}
-          {isPlaying ? texts.pause : texts.play}
-        </button>
+      <div className="flex items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={stepPrev}
+            disabled={!canStep}
+            aria-label={texts.prevFrame}
+            title={texts.prevFrame}
+            className="inline-flex items-center justify-center p-2 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-indigo-50 rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            <ChevronLeft size={16} />
+          </button>
+          <button
+            type="button"
+            onClick={onTogglePlay}
+            aria-label={isPlaying ? texts.pause : texts.play}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            {isPlaying ? <Pause size={16} /> : <Play size={16} />}
+            {isPlaying ? texts.pause : texts.play}
+          </button>
+          <button
+            type="button"
+            onClick={stepNext}
+            disabled={!canStep}
+            aria-label={texts.nextFrame}
+            title={texts.nextFrame}
+            className="inline-flex items-center justify-center p-2 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-indigo-50 rounded-lg transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            <ChevronRight size={16} />
+          </button>
+        </div>
         <p className="text-xs text-gray-600 font-mono" aria-live="off">
           {safeCurrent + 1} / {frames.length}
         </p>

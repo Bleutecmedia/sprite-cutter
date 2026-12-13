@@ -78,6 +78,8 @@ const zh: Translations = {
   gifPreview: '动画预览',
   play: '播放',
   pause: '暂停',
+  prevFrame: '上一帧',
+  nextFrame: '下一帧',
   generateGif: '生成 GIF',
   encodingGif: '生成中',
   downloadGif: '下载 GIF',
