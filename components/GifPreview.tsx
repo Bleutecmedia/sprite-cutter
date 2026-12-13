@@ -4,6 +4,8 @@ import { SlicedImage, Translations } from '../types';
 
 interface GifPreviewProps {
   frames: SlicedImage[];
+  /** 1-based grid frame number for each entry in `frames`. */
+  frameNumbers?: number[];
   fps: number;
   isPlaying: boolean;
   onTogglePlay: () => void;
@@ -20,6 +22,7 @@ interface GifPreviewProps {
  */
 const GifPreview: React.FC<GifPreviewProps> = ({
   frames,
+  frameNumbers,
   fps,
   isPlaying,
   onTogglePlay,
@@ -63,6 +66,9 @@ const GifPreview: React.FC<GifPreviewProps> = ({
 
   if (frames.length === 0) return null;
 
+  const safeCurrent = current % frames.length;
+  const activeFrameNumber = frameNumbers?.[safeCurrent] ?? safeCurrent + 1;
+
   return (
     <div className="flex flex-col gap-3">
       <div className="bg-checkerboard rounded-xl border border-gray-200 aspect-square max-h-[280px] relative overflow-hidden">
@@ -71,10 +77,16 @@ const GifPreview: React.FC<GifPreviewProps> = ({
             key={frame.id}
             src={frame.url}
             alt=""
-            hidden={index !== current}
+            hidden={index !== safeCurrent}
             className="absolute inset-0 w-full h-full object-contain p-2"
           />
         ))}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-2 left-2 z-10 px-1.5 py-0.5 rounded bg-gray-900/70 text-white font-mono text-xs leading-none"
+        >
+          #{activeFrameNumber}
+        </span>
       </div>
 
       <div className="flex items-center justify-between gap-3">
@@ -88,7 +100,7 @@ const GifPreview: React.FC<GifPreviewProps> = ({
           {isPlaying ? texts.pause : texts.play}
         </button>
         <p className="text-xs text-gray-600 font-mono" aria-live="off">
-          {current + 1} / {frames.length}
+          {safeCurrent + 1} / {frames.length}
         </p>
       </div>
     </div>

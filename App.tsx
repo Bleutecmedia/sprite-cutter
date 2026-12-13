@@ -564,13 +564,17 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
       : 0;
 
   const selectedSet = useMemo(() => new Set(selectedFrames), [selectedFrames]);
-  const previewFrames = useMemo(
-    () =>
-      selectedFrames.length > 0
-        ? slicedImages.filter((img) => selectedSet.has(img.id))
-        : slicedImages,
-    [slicedImages, selectedFrames.length, selectedSet],
-  );
+  const { previewFrames, previewFrameNumbers } = useMemo(() => {
+    const frames: SlicedImage[] = [];
+    const numbers: number[] = [];
+    slicedImages.forEach((img, slotIndex) => {
+      if (selectedFrames.length === 0 || selectedSet.has(img.id)) {
+        frames.push(img);
+        numbers.push(slotIndex + 1);
+      }
+    });
+    return { previewFrames: frames, previewFrameNumbers: numbers };
+  }, [slicedImages, selectedFrames.length, selectedSet]);
 
   // A single cell is a still image; there is nothing to animate.
   const canAnimate = slicedImages.length > 1;
@@ -1020,6 +1024,7 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
                     >
                       <GifPreview
                         frames={previewFrames}
+                        frameNumbers={previewFrameNumbers}
                         fps={gifConfig.fps}
                         isPlaying={isPlaying}
                         onTogglePlay={() => setIsPlaying((playing) => !playing)}
