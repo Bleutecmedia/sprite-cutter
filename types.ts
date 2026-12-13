@@ -185,3 +185,12 @@ export interface Translations {
   basedOn: string;
   switchLanguage: string;
 }
+
+declare global {
+  interface Window {
+    spriteCutterDesktop?: {
+      isDesktop: boolean;
+      platform: string;
+    };
+  }
+}

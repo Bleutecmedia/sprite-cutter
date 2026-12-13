@@ -66,9 +66,16 @@ const DEFAULT_GIF_CONFIG: GifConfig = {
 interface AppProps {
   lang: Language;
   texts: Translations;
+  isDesktopApp?: boolean;
+  onSelectLanguage?: (code: Language) => void;
 }
 
-const App: React.FC<AppProps> = ({ lang, texts }) => {
+const App: React.FC<AppProps> = ({
+  lang,
+  texts,
+  isDesktopApp = false,
+  onSelectLanguage,
+}) => {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imageSrc, setImageSrc] = useState<string | null>(null);
   const [imageSize, setImageSize] = useState<{
@@ -546,6 +553,23 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
     e.target.value = '';
   };
 
+  // Dismiss the drop-to-replace overlay on Escape, drag cancellation, or focus loss.
+  useEffect(() => {
+    if (!isDraggingOver) return;
+    const dismiss = () => setIsDraggingOver(false);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') dismiss();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('blur', dismiss);
+    window.addEventListener('dragend', dismiss);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('blur', dismiss);
+      window.removeEventListener('dragend', dismiss);
+    };
+  }, [isDraggingOver]);
+
   // Whole-page drop target while an image is loaded, so dragging a new file
   // anywhere over the editor swaps it instead of doing nothing.
   const handleWindowDragOver = (e: React.DragEvent) => {
@@ -556,7 +580,10 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
   };
 
   const handleWindowDragLeave = (e: React.DragEvent) => {
-    if (e.currentTarget === e.target) setIsDraggingOver(false);
+    const related = e.relatedTarget as Node | null;
+    if (!related || !e.currentTarget.contains(related)) {
+      setIsDraggingOver(false);
+    }
   };
 
   const handleWindowDrop = (e: React.DragEvent) => {
@@ -857,17 +884,32 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
 
       <header className="bg-white/90 border-b border-gray-200 sticky top-0 z-30 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-          <a
-            href={localePath(lang)}
-            className="flex items-center gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          >
-            <span className="bg-gradient-to-br from-indigo-500 to-indigo-700 p-2 rounded-lg">
-              <Layers className="text-white w-5 h-5" />
-            </span>
-            <span className="text-xl font-bold text-gray-900">
-              {texts.title}
-            </span>
-          </a>
+          {isDesktopApp ? (
+            <button
+              type="button"
+              onClick={handleStartOver}
+              className="flex items-center gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            >
+              <span className="bg-gradient-to-br from-indigo-500 to-indigo-700 p-2 rounded-lg">
+                <Layers className="text-white w-5 h-5" />
+              </span>
+              <span className="text-xl font-bold text-gray-900">
+                {texts.title}
+              </span>
+            </button>
+          ) : (
+            <a
+              href={localePath(lang)}
+              className="flex items-center gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            >
+              <span className="bg-gradient-to-br from-indigo-500 to-indigo-700 p-2 rounded-lg">
+                <Layers className="text-white w-5 h-5" />
+              </span>
+              <span className="text-xl font-bold text-gray-900">
+                {texts.title}
+              </span>
+            </a>
+          )}
 
           <div className="flex items-center gap-1 sm:gap-2">
             {imageSrc && (
@@ -902,7 +944,11 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
               <HelpCircle size={22} />
             </button>
 
-            <LanguagePicker lang={lang} texts={texts} />
+            <LanguagePicker
+              lang={lang}
+              texts={texts}
+              onSelectLanguage={onSelectLanguage}
+            />
           </div>
         </div>
       </header>
@@ -945,7 +991,7 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
               )}
             </div>
 
-            <LandingSections texts={texts} />
+            {!isDesktopApp && <LandingSections texts={texts} />}
           </div>
         ) : (
           <div className="py-6 sm:py-8">
@@ -1272,29 +1318,31 @@ const App: React.FC<AppProps> = ({ lang, texts }) => {
             MIT
           </p>
 
-          {/* Every locale linked in the footer, so crawlers reach them all
-              without having to open the header menu. */}
-          <nav
-            aria-label={texts.switchLanguage}
-            className="flex flex-wrap items-center justify-center sm:justify-start gap-x-5 gap-y-2 pt-4 border-t border-gray-100"
-          >
-            {LANGUAGES.map((code) => (
-              <a
-                key={code}
-                href={localePath(code)}
-                hrefLang={TEXTS[code].htmlLang}
-                lang={TEXTS[code].htmlLang}
-                aria-current={code === lang ? 'page' : undefined}
-                className={
-                  code === lang
-                    ? 'font-semibold text-indigo-700'
-                    : 'hover:text-indigo-700 transition-colors'
-                }
-              >
-                {TEXTS[code].languageName}
-              </a>
-            ))}
-          </nav>
+          {/* Every locale linked in the footer on the web, so crawlers reach
+              them all without having to open the header menu. */}
+          {!isDesktopApp && (
+            <nav
+              aria-label={texts.switchLanguage}
+              className="flex flex-wrap items-center justify-center sm:justify-start gap-x-5 gap-y-2 pt-4 border-t border-gray-100"
+            >
+              {LANGUAGES.map((code) => (
+                <a
+                  key={code}
+                  href={localePath(code)}
+                  hrefLang={TEXTS[code].htmlLang}
+                  lang={TEXTS[code].htmlLang}
+                  aria-current={code === lang ? 'page' : undefined}
+                  className={
+                    code === lang
+                      ? 'font-semibold text-indigo-700'
+                      : 'hover:text-indigo-700 transition-colors'
+                  }
+                >
+                  {TEXTS[code].languageName}
+                </a>
+              ))}
+            </nav>
+          )}
         </div>
       </footer>
     </div>

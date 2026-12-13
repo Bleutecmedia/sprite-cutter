@@ -6,13 +6,19 @@ import { LANGUAGES, TEXTS, localePath } from '../i18n';
 interface LanguagePickerProps {
   lang: Language;
   texts: Translations;
+  /** When set (desktop mode), switches locale in-memory instead of navigating. */
+  onSelectLanguage?: (code: Language) => void;
 }
 
 /**
- * Locale menu. The entries are real links so every locale stays crawlable and
- * shareable, which a client-side switcher would have cost us.
+ * Locale menu. The entries are real links on the web so every locale stays
+ * crawlable and shareable, and in-place buttons when running as a desktop app.
  */
-const LanguagePicker: React.FC<LanguagePickerProps> = ({ lang, texts }) => {
+const LanguagePicker: React.FC<LanguagePickerProps> = ({
+  lang,
+  texts,
+  onSelectLanguage,
+}) => {
   const [isOpen, setIsOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
@@ -55,6 +61,30 @@ const LanguagePicker: React.FC<LanguagePickerProps> = ({ lang, texts }) => {
         >
           {LANGUAGES.map((code) => {
             const isCurrent = code === lang;
+            const itemClass = `w-full flex items-center justify-between gap-2 px-3.5 py-2 text-sm text-left transition-colors ${
+              isCurrent
+                ? 'font-semibold text-indigo-700 bg-indigo-50'
+                : 'text-gray-700 hover:bg-gray-50'
+            }`;
+            if (onSelectLanguage) {
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  role="menuitem"
+                  lang={TEXTS[code].htmlLang}
+                  aria-current={isCurrent ? 'true' : undefined}
+                  onClick={() => {
+                    onSelectLanguage(code);
+                    setIsOpen(false);
+                  }}
+                  className={itemClass}
+                >
+                  {TEXTS[code].languageName}
+                  {isCurrent && <Check size={15} aria-hidden="true" />}
+                </button>
+              );
+            }
             return (
               <a
                 key={code}
@@ -63,11 +93,7 @@ const LanguagePicker: React.FC<LanguagePickerProps> = ({ lang, texts }) => {
                 hrefLang={TEXTS[code].htmlLang}
                 lang={TEXTS[code].htmlLang}
                 aria-current={isCurrent ? 'page' : undefined}
-                className={`flex items-center justify-between gap-2 px-3.5 py-2 text-sm transition-colors ${
-                  isCurrent
-                    ? 'font-semibold text-indigo-700 bg-indigo-50'
-                    : 'text-gray-700 hover:bg-gray-50'
-                }`}
+                className={itemClass}
               >
                 {TEXTS[code].languageName}
                 {isCurrent && <Check size={15} aria-hidden="true" />}

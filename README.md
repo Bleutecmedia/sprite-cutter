@@ -109,6 +109,36 @@ npm run dev
 
 This serves the app at http://localhost:3000.
 
+## Desktop app (Electron)
+
+SpriteCutter can be packaged as a standalone, zero-dependency desktop app for
+Linux (`AppImage`) and Windows (portable `.exe`). Desktop builds use relative
+asset paths (`ELECTRON_BUILD=1`), store the selected language in
+`localStorage`, hide the web landing/SEO sections, and open external links in
+the system browser.
+
+Run locally in Electron:
+
+```bash
+npm install
+npm run electron:start
+```
+
+Build standalone desktop releases into `release/`:
+
+```bash
+npm run dist:linux   # release/SpriteCutter-<version>-linux-x86_64.AppImage
+npm run dist:win     # release/SpriteCutter-<version>-win-x64-portable.exe
+npm run dist         # builds both Linux AppImage and Windows portable .exe
+```
+
+Notes:
+- Building the Windows portable `.exe` from Linux requires `wine` installed on
+  the host.
+- If `npm` blocks package install scripts (e.g. npm 12+), run
+  `node node_modules/electron/install.js` once to download the Electron binary.
+- `release/` is gitignored so large desktop binaries are not committed.
+
 ## Deploying
 
 `wrangler.toml` publishes `./dist` as Cloudflare static assets:
@@ -134,6 +164,9 @@ derive from that list, so no other file needs touching.
 ## Project structure
 
 ```
+├── build/
+│   ├── icon.svg             # Vector source for the desktop app icon
+│   └── icon.png             # 512×512 PNG icon used by electron-builder
 ├── components/
 │   ├── BottomSheet.tsx      # Slide-up settings panel for small screens
 │   ├── Button.tsx           # Shared button
@@ -141,10 +174,13 @@ derive from that list, so no other file needs touching.
 │   ├── HelpModal.tsx        # Steps dialog (Esc to close, focus-trapped)
 │   ├── ImageUploader.tsx    # Drag-and-drop / keyboard-accessible file input
 │   ├── LandingSections.tsx  # Features, how-to, use cases, privacy, FAQ
-│   ├── LanguagePicker.tsx   # Crawlable locale link menu
+│   ├── LanguagePicker.tsx   # Crawlable locale link menu (in-memory on desktop)
 │   ├── PresetInput.tsx      # Numeric input with quick-select presets
 │   ├── SlicePreview.tsx     # Interactive grid with drag-to-center and guides
 │   └── TrimControl.tsx      # Edge-trim slider + numeric input
+├── electron/
+│   ├── main.cjs             # Electron main process window & external links
+│   └── preload.cjs          # Context-isolated desktop bridge
 ├── hooks/
 │   ├── useDialogBehaviour.ts # Esc, focus trap, scroll lock, focus restore
 │   └── useMediaQuery.ts     # Viewport breakpoint hook

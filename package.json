@@ -1,14 +1,50 @@
 {
   "name": "sprite-cutter",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "description": "Sprite sheet splitter, frame aligner and GIF animator",
+  "author": "Bleutecmedia",
+  "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build && vite build --config vite.config.ssr.ts && node --env-file-if-exists=.env scripts/prerender.mjs",
     "build:client": "vite build",
+    "build:desktop": "ELECTRON_BUILD=1 vite build",
+    "electron:start": "npm run build:desktop && electron .",
+    "dist:linux": "npm run build:desktop && electron-builder --linux AppImage",
+    "dist:win": "npm run build:desktop && electron-builder --win portable",
+    "dist": "npm run build:desktop && electron-builder --linux AppImage --win portable",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview"
+  },
+  "build": {
+    "appId": "com.bleutecmedia.spritecutter",
+    "productName": "SpriteCutter",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "build/icon.png"
+    ],
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Graphics",
+      "icon": "build/icon.png",
+      "artifactName": "${productName}-${version}-linux-${arch}.${ext}"
+    },
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "${productName}-${version}-win-${arch}-portable.${ext}"
+    }
   },
   "dependencies": {
     "file-saver": "^2.0.5",
@@ -25,6 +61,8 @@
     "@types/react-dom": "^19.2.4",
     "@vitejs/plugin-react": "^5.0.0",
     "autoprefixer": "^10.5.4",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "postcss": "^8.5.26",
     "tailwindcss": "^3.4.19",
     "tailwindcss-animate": "^1.0.7",
