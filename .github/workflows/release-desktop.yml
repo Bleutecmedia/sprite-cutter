@@ -1,0 +1,76 @@
+name: Build and Attach Desktop Releases
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            builder_args: --linux AppImage
+            asset_glob: release/*.AppImage
+          - os: windows-latest
+            builder_args: --win portable
+            asset_glob: release/*-portable.exe
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build desktop bundle
+        shell: bash
+        env:
+          ELECTRON_BUILD: '1'
+        run: npx vite build
+
+      - name: Package desktop binary
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          EXTRA_ARGS=""
+          if [[ "${GITHUB_EVENT_NAME}" == "release" && "${TAG_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]; then
+            EXTRA_ARGS="-c.extraMetadata.version=${TAG_VERSION}"
+          fi
+          npx electron-builder ${{ matrix.builder_args }} --publish never ${EXTRA_ARGS}
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.os }}
+          path: ${{ matrix.asset_glob }}
+          if-no-files-found: error
+
+      - name: Attach assets to GitHub Release
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          shopt -s nullglob
+          ASSETS=(${{ matrix.asset_glob }})
+          if [ ${#ASSETS[@]} -eq 0 ]; then
+            echo "No release assets matched ${{ matrix.asset_glob }}" >&2
+            exit 1
+          fi
+          gh release upload "${{ github.event.release.tag_name }}" "${ASSETS[@]}" --clobber
